@@ -4,7 +4,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
 require 'pockets_config.php';
 require_once __DIR__ . '/includes/stock_movement.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 
 if (!$conn) {
     die('Connection failed.');

@@ -4,7 +4,7 @@ require 'pockets_config.php';
 require_once __DIR__ . '/includes/purchasing_reports.php';
 require_once __DIR__ . '/includes/reporting.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

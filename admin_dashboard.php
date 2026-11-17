@@ -20,7 +20,7 @@ if (!psBranchSessionIsAdmin()) {
     exit;
 }
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 $branches = [];
 $error = null;
 

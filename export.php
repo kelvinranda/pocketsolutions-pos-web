@@ -4,7 +4,7 @@ require 'session_check.php';
 require_once __DIR__ . '/includes/security.php';
 require_once __DIR__ . '/includes/product_master.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 
 if (!$conn) {
     http_response_code(500);

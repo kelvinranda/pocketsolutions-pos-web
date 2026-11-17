@@ -24,7 +24,7 @@ $success = "";
 $signedIn = isset($_SESSION['logger']) && trim((string)$_SESSION['logger']) !== '';
 
 // Create connection
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 
 // Check connection
 if (!$conn) {

@@ -15,7 +15,7 @@ ini_set('display_errors', '0');
 
 psBranchRequireAdminRedirect('ajax_pos.php');
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     error_log('backup_admin: connection failed');
     die('Connection failed.');

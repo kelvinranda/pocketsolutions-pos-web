@@ -8,7 +8,7 @@ require_once __DIR__ . '/includes/stock_movement.php';
 psBranchRequireAuthRedirect();
 
 // Create connection
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 
 // Check connection
 if (!$conn) {

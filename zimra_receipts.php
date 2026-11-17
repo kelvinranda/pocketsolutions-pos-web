@@ -10,7 +10,7 @@ require_once __DIR__ . '/includes/zimra.php';
 require_once __DIR__ . '/includes/till_session.php';
 require_once __DIR__ . '/includes/ps_layout.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

@@ -63,11 +63,14 @@ function apiBearer(): string
 }
 
 mysqli_report(MYSQLI_REPORT_OFF);
-$conn = @mysqli_connect($servername, $username, $password, $dbname);
+$conn = @psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     apiFail('The server database is not available. Try again later.', 503, 'unavailable');
 }
 mysqli_set_charset($conn, 'utf8mb4');
+// 2026-11-14: the new host's MySQL runs in strict mode; the POS tables (e.g. online_sales_ref.monthz/yearz) were built
+// for the old lenient host, so strict mode refuses every synced sale ("Sale header could not be saved."). Same mode as before.
+mysqli_query($conn, "SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");
 if (!psDtEnsureSchema($conn) || !tillEnsureSchema($conn) || !psEnsureSaleIntegritySchema($conn)
     || !stockMovementEnsureSchema($conn) || !psEnsureCashMovementModule($conn) || !psEnsureTaxModule($conn)) {
     apiFail('The server is not ready. Try again later.', 503, 'unavailable');

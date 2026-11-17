@@ -16,7 +16,7 @@ require_once __DIR__ . '/includes/branch_access.php';
 require_once __DIR__ . '/includes/report_export.php';
 require_once __DIR__ . '/includes/ps_layout.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

@@ -19,7 +19,7 @@ $fail = static function (string $msg, int $code = 400): void {
     exit;
 };
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     $fail('The ticket could not be loaded.', 500);
 }

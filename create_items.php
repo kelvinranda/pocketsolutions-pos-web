@@ -21,7 +21,7 @@ function psVariantValues(string $raw): array
 }
 
 ini_set('display_errors', '0');
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

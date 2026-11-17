@@ -12,7 +12,7 @@ mysqli_report(MYSQLI_REPORT_OFF);
 ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     echo json_encode(['success' => false, 'error' => 'The reprint could not be approved. Try again.']);
     exit;

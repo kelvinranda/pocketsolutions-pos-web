@@ -2,7 +2,7 @@
 require 'session_check.php';
 require 'pockets_config.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

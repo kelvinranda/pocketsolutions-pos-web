@@ -20,7 +20,7 @@ if (strtolower(trim((string)($_SESSION['level'] ?? ''))) !== 'admin') {
     exit;
 }
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     echo 'Database connection failed: ' . htmlspecialchars(mysqli_connect_error(), ENT_QUOTES, 'UTF-8');
     exit;

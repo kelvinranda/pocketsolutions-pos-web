@@ -29,7 +29,7 @@ require_once $root . '/submit_sale2.php';
 require_once $root . '/includes/sale_refund.php';
 require_once $root . '/includes/zimra.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 mysqli_set_charset($conn, 'utf8mb4');
 mysqli_report(MYSQLI_REPORT_OFF);
 

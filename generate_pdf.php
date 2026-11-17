@@ -12,7 +12,7 @@ require_once __DIR__ . '/includes/branch_access.php';
 mysqli_report(MYSQLI_REPORT_OFF);
 psBranchRequireAuthRedirect();
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     error_log('generate_pdf: connection failed');
     die('Connection failed.');

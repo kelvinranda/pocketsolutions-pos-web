@@ -7,7 +7,7 @@ require 'pockets_config.php';
 require_once __DIR__ . '/includes/product_master.php';
 
 // Create connection
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 
 // Check connection
 if (!$conn) {

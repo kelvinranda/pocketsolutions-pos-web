@@ -6,7 +6,7 @@ require_once __DIR__ . '/includes/product_packs.php';
 require_once __DIR__ . '/includes/goods_receipt.php';
 
 ini_set('display_errors', '0');
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

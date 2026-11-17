@@ -32,7 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !psCsrfValidate()) {
 }
 
 mysqli_report(MYSQLI_REPORT_OFF);
-$conn = @mysqli_connect($servername, $username, $password, $dbname);
+$conn = @psDbConnect($servername, $username, $password, $dbname);
 if ($conn) {
     mysqli_set_charset($conn, 'utf8mb4');
     psSecurityAudit($conn, 'LOGOUT', [

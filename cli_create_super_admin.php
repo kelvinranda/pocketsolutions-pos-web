@@ -39,7 +39,7 @@ if ($pw !== $ask('Repeat password: ')) {
     exit(1);
 }
 mysqli_report(MYSQLI_REPORT_OFF);
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     fwrite(STDERR, "Database connection failed.\n");
     exit(1);

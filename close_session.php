@@ -7,7 +7,7 @@ require 'session_check.php';
 require 'pockets_config.php';
 require_once __DIR__ . '/includes/till_session.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     echo 'Could not close the till session.';
     exit;

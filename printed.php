@@ -22,7 +22,7 @@ if ($id <= 0) {
 }
 
 mysqli_report(MYSQLI_REPORT_OFF);
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     http_response_code(503);
     echo 'ERROR';

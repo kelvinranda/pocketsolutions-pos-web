@@ -17,7 +17,7 @@ require_once __DIR__ . '/includes/barcode.php';
 require_once __DIR__ . '/includes/catalog_setup.php';
 require_once __DIR__ . '/includes/currency.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

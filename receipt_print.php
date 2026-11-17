@@ -22,7 +22,7 @@ if (!psBranchSessionAuthenticated()) {
     exit;
 }
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     echo '<!DOCTYPE html><html><body><p>The receipt could not be opened.</p></body></html>';
     exit;

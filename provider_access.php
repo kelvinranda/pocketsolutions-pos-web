@@ -12,7 +12,7 @@ require_once __DIR__ . '/includes/ps_layout.php';
 
 psBranchRequireAdminRedirect('ajax_pos.php');
 mysqli_report(MYSQLI_REPORT_OFF);
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

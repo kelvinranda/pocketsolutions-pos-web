@@ -16,6 +16,25 @@ if (!defined('PS_CONFIG_BOOTSTRAP_LOADED')) {
     define('PS_CONFIG_BOOTSTRAP_LOADED', 1);
 }
 
+/**
+ * 2026-11-16: the single place pages open their database connection.
+ *
+ * The POS tables were built on a host whose MySQL ran in lenient mode. The new host runs strict mode, which refuses any
+ * INSERT that leaves out a NOT NULL column without a default ("Field 'quantity' doesn't have a default value" — new
+ * items, synced sales, ...). Every connection therefore switches its session back to the lenient mode, as before.
+ * Returns what mysqli_connect returns (mysqli|false).
+ *
+ * @return mysqli|false
+ */
+function psDbConnect(string $host, string $user, string $pass, string $db)
+{
+    $conn = mysqli_connect($host, $user, $pass, $db);
+    if ($conn) {
+        @mysqli_query($conn, "SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");
+    }
+    return $conn;
+}
+
 function psConfigApplyDisplayHardening(): void
 {
     @ini_set('display_errors', '0');

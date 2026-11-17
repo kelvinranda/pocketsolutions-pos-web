@@ -11,7 +11,7 @@ require_once __DIR__ . '/includes/security.php';
 require_once __DIR__ . '/includes/customer_master.php';
 require_once __DIR__ . '/includes/cash_controls.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     echo json_encode(['success' => false, 'error' => 'The customer could not be saved.']);
     exit;

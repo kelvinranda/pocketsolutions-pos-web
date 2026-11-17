@@ -15,7 +15,7 @@ header('Content-Type: application/json; charset=utf-8');
 mysqli_report(MYSQLI_REPORT_OFF);
 ini_set('display_errors', '0');
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     http_response_code(500);
     echo json_encode(['success' => false, 'error' => 'Barcode lookup failed.', 'code' => 'db']);

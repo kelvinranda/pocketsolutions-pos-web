@@ -14,7 +14,7 @@ require_once __DIR__ . '/includes/ps_layout.php';
 mysqli_report(MYSQLI_REPORT_OFF);
 psBranchRequireAuthRedirect();
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     error_log('cashier_sales: connection failed');
     die('Connection failed.');

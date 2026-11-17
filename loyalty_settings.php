@@ -10,7 +10,7 @@ require_once __DIR__ . '/includes/loyalty.php';
 require_once __DIR__ . '/includes/currency.php';
 require_once __DIR__ . '/includes/sale_payment.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

@@ -12,7 +12,7 @@ require __DIR__ . '/pockets_config.php';
 
 psSecurityStartSession();
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     echo json_encode(['success' => false, 'error' => 'The cart could not be discarded.']);
     exit;

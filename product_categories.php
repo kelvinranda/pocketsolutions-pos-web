@@ -13,7 +13,7 @@ require_once __DIR__ . '/includes/platform_page.php';
 require_once __DIR__ . '/includes/role_permissions.php';
 psRolePermRequire('items_manage'); // 2026-11-02: company role permissions (was admin only)
 mysqli_report(MYSQLI_REPORT_OFF);
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

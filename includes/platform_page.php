@@ -18,7 +18,7 @@ function psPlatformPageBoot(): mysqli
         exit('This page is for ' . PS_PLATFORM_PROVIDER_NAME . ' Super Admins.');
     }
     mysqli_report(MYSQLI_REPORT_OFF);
-    $conn = mysqli_connect($servername, $username, $password, $dbname);
+    $conn = psDbConnect($servername, $username, $password, $dbname);
     if (!$conn) {
         exit('Connection failed.');
     }

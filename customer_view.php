@@ -6,7 +6,7 @@ require_once __DIR__ . '/includes/customer_master.php';
 require_once __DIR__ . '/includes/customer_account.php';
 require_once __DIR__ . '/includes/loyalty.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

@@ -32,7 +32,7 @@ $cancelInfo = null;
 $cancelReason = PS_CANCEL_REASON_WRONG_ITEMS;
 $cancelReasonDescription = '';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }
@@ -305,8 +305,8 @@ if (isset($_GET['request_id']) && $signedIn) {
 $history = $signedIn ? psRefundListRecentRequests($conn, 40) : [];
 $submitToken = $signedIn ? psRefundIssueSubmitToken() : '';
 $cancelSubmitToken = $signedIn ? psSaleCancelIssueSubmitToken() : '';
-
-mysqli_close($conn);
+// 2026-11-17: the connection stays open while the page is drawn — the refund form reads how the sale was paid
+// (split payment, "Give the money back as"). It is closed at the end of the page.
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -746,4 +746,5 @@ mysqli_close($conn);
 <?php ps_close(); ?>
 </body>
 </html>
+<?php mysqli_close($conn); ?>
 

@@ -12,7 +12,7 @@ mysqli_report(MYSQLI_REPORT_OFF);
 ini_set('display_errors', '0');
 psBranchRequireAdminRedirect('ajax_pos.php');
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

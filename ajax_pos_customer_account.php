@@ -10,7 +10,7 @@ require_once __DIR__ . '/includes/customer_account.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     http_response_code(500);
     echo json_encode(['success' => false, 'error' => 'Account info could not be loaded.']);

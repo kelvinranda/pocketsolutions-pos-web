@@ -14,7 +14,7 @@ $cancelCartToken = psSaleCancelIssueSubmitToken();
 // (admin may have switched selected_branch to Village while till is still Westlea).
 $branchSyncedNote = '';
 $tillAlignError = '';
-$posConn = @mysqli_connect($servername, $username, $password, $dbname);
+$posConn = @psDbConnect($servername, $username, $password, $dbname);
 if ($posConn) {
     mysqli_set_charset($posConn, 'utf8mb4');
     if (tillEnsureSchema($posConn)) {

@@ -15,7 +15,7 @@ require_once __DIR__ . '/includes/cash_controls.php';
 require_once __DIR__ . '/includes/operator_scope.php';
 
 ini_set('display_errors', '0');
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

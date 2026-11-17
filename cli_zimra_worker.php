@@ -20,7 +20,7 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/pockets_config.php';
 require_once __DIR__ . '/includes/zimra.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     fwrite(STDERR, "DB connection failed\n");
     exit(1);

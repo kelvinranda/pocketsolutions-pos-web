@@ -15,7 +15,7 @@ psSecurityStartSession();
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 
-$conn = @mysqli_connect($servername, $username, $password, $dbname);
+$conn = @psDbConnect($servername, $username, $password, $dbname);
 if ($conn) {
     mysqli_set_charset($conn, 'utf8mb4');
 }

@@ -9,7 +9,7 @@ require 'pockets_config.php';
 require_once __DIR__ . '/includes/customer_credit_control.php';
 require_once __DIR__ . '/includes/product_master.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     die('Connection failed.');
 }

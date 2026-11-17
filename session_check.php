@@ -13,7 +13,7 @@ if (is_file($configPath)) {
     require_once $configPath;
     if (isset($servername, $username, $password, $dbname) && $dbname !== '') {
         mysqli_report(MYSQLI_REPORT_OFF);
-        $psSecConn = @mysqli_connect($servername, $username, $password, $dbname);
+        $psSecConn = @psDbConnect($servername, $username, $password, $dbname);
         if ($psSecConn) {
             mysqli_set_charset($psSecConn, 'utf8mb4');
         }

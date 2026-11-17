@@ -799,7 +799,7 @@ if (defined('PS_SALE_LIBRARY')) {
 require_once __DIR__ . '/includes/security.php';
 require __DIR__ . '/pockets_config.php';
 
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     echo json_encode(['success' => false, 'error' => 'Payment could not be completed. Please try again.']);
     exit;

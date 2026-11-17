@@ -19,7 +19,7 @@ if (!psBranchSessionAuthenticated()) {
     header('Location: login.php');
     exit;
 }
-$conn = mysqli_connect($servername, $username, $password, $dbname);
+$conn = psDbConnect($servername, $username, $password, $dbname);
 if (!$conn) {
     echo '<!DOCTYPE html><html><body><p>The picking slip could not be opened.</p></body></html>';
     exit;
