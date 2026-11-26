@@ -3,6 +3,8 @@
  * Phase 9.6 — Receipt list gated to authorised registered working branch.
  * 2026-10-24 — Till and Supervisor: their own 5 most recent receipts (limit applied in SQL).
  * Till reprints need a supervisor's approval (includes/receipt_reprint.php).
+ * 2026-11-26 — With "See sales": a sales report — period (quick ranges incl. last 3 / 6 / 12 months), branch, payment
+ * method, currency and status filters; totals per currency; paged list; PDF / Excel / CSV (includes/sales_statement.php).
  */
 if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
 require 'pockets_config.php';
@@ -96,28 +98,57 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['order_numbers
     $_POST = [];
 }
 
-$search = trim((string)($_POST['search'] ?? ''));
-$date_search = trim((string)($_POST['date_search'] ?? ''));
-$searching = isset($_POST['search']) || isset($_POST['date_search']);
 $tillOnly = psOperatorIsScoped();
 $receipts_data = [];
+$h = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 
-// Management / admin: 10 newest by default, up to 200 when searching. Till / Supervisor: always their own 5.
-$rawRows = psOperatorReceiptHistory($conn, $workingBranch, ['customer' => $search, 'date' => $date_search], $searching ? 200 : 10);
-$masterIds = [];
-foreach ($rawRows as $row) {
-    $masterId = isset($row['customer_master_id']) ? (int)$row['customer_master_id'] : 0;
-    if ($masterId > 0) {
-        $masterIds[] = $masterId;
+// 2026-11-26: people who may see sales get the sales report (filters, totals, paged list, PDF / Excel / CSV).
+// Till users keep their own most recent receipts, as before.
+$sst = null;
+$sstError = '';
+$sstSum = null;
+$sstPage = 1;
+$sstPages = 1;
+if (!$tillOnly) {
+    require_once __DIR__ . '/includes/sales_statement.php';
+    $sstRes = psSalesStatementFilters($conn, $_GET);
+    if (!empty($sstRes['ok'])) {
+        $sst = $sstRes['filters'];
+        $exportFormat = (string)($_GET['export'] ?? '');
+        if (in_array($exportFormat, ['csv', 'xlsx', 'pdf'], true)) {
+            psSalesStatementExport($conn, $sst, $exportFormat); // sends the file and exits
+        }
+        $sstSum = psSalesStatementSummary($conn, $sst);
+        if (empty($sstSum['ok'])) {
+            $sstError = (string)($sstSum['error'] ?? 'The report could not be loaded.');
+            $sstSum = null;
+        } else {
+            $sstPages = max(1, (int)ceil((int)$sstSum['txn_count'] / PS_SST_PAGE_SIZE));
+            $sstPage = min(max(1, (int)($sst['page'] ?? 1)), $sstPages);
+            $receipts_data = psSalesStatementRows($conn, $sst, PS_SST_PAGE_SIZE, ($sstPage - 1) * PS_SST_PAGE_SIZE) ?? [];
+        }
+    } else {
+        $sstError = (string)($sstRes['error'] ?? 'The filters are not valid.');
     }
-}
-$masters = $masterIds !== [] ? psCustomersByIds($conn, $masterIds) : [];
-foreach ($rawRows as $row) {
-    $masterId = isset($row['customer_master_id']) ? (int)$row['customer_master_id'] : 0;
-    if ($masterId > 0 && isset($masters[$masterId])) {
-        $row['customer'] = psCustomerDisplayName($masters[$masterId]);
+} else {
+    $search = trim((string)($_POST['search'] ?? ''));
+    $date_search = trim((string)($_POST['date_search'] ?? ''));
+    $rawRows = psOperatorReceiptHistory($conn, $workingBranch, ['customer' => $search, 'date' => $date_search], 10);
+    $masterIds = [];
+    foreach ($rawRows as $row) {
+        $masterId = isset($row['customer_master_id']) ? (int)$row['customer_master_id'] : 0;
+        if ($masterId > 0) {
+            $masterIds[] = $masterId;
+        }
     }
-    $receipts_data[] = $row;
+    $masters = $masterIds !== [] ? psCustomersByIds($conn, $masterIds) : [];
+    foreach ($rawRows as $row) {
+        $masterId = isset($row['customer_master_id']) ? (int)$row['customer_master_id'] : 0;
+        if ($masterId > 0 && isset($masters[$masterId])) {
+            $row['customer'] = psCustomerDisplayName($masters[$masterId]);
+        }
+        $receipts_data[] = $row;
+    }
 }
 $pickingOn = psPickingSlipEnabled($conn);
 $orderOn = psOrderNumbersEnabled($conn);
@@ -142,6 +173,30 @@ foreach ($receipts_data as $r0) {
 require_once __DIR__ . '/includes/fx_report.php';
 $fxR = ['view' => PS_FXR_BREAKDOWN] + psFxrContext($conn, []);
 $needsApproval = psReprintNeedsApproval();
+$isAdmin = psCashControlsLevel() === 'admin';
+$money = static fn($v, $cur): string => htmlspecialchars(psFxFormat($conn, (string)$v, (string)$cur), ENT_QUOTES, 'UTF-8');
+
+/** Reprint buttons for one receipt (unchanged behaviour). */
+$reprintCell = static function (array $row) use ($conn, $pickingOn, $h): string {
+    $inv = (string)($row['invoice_number'] ?? '');
+    $invEsc = $h($inv);
+    $rowStatus = strtoupper(trim((string)($row['status'] ?? '')));
+    $completed = $rowStatus !== 'CANCELLED' && $rowStatus !== '';
+    if (!$completed) {
+        return '';
+    }
+    $printUrl = $h('receipt_print.php?invoice_number=' . rawurlencode($inv));
+    $pdfUrl = $h('my_receipt.php?invoice_number=' . rawurlencode($inv));
+    $slipUrl = $h('picking_slip_print.php?invoice_number=' . rawurlencode($inv));
+    $out = '<button type="button" class="ps-btn ps-btn-outline ps-btn-sm" data-reprint data-label="Receipt" data-invoice="' . $invEsc . '" data-doc="RECEIPT" data-url="' . $printUrl . '">Receipt</button> '
+        . '<button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-reprint data-label="Receipt PDF" data-invoice="' . $invEsc . '" data-doc="RECEIPT_PDF" data-url="' . $pdfUrl . '">PDF</button>';
+    if ($pickingOn && !psPickingSlipOriginalPrinted($conn, $inv)) {
+        $out .= ' <a class="ps-btn ps-btn-ghost ps-btn-sm" href="' . $slipUrl . '" target="_blank" rel="noopener" title="The picking slip has not printed yet">Print picking slip</a>';
+    } elseif ($pickingOn) {
+        $out .= ' <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-reprint data-label="Picking slip" data-invoice="' . $invEsc . '" data-doc="PICKING_SLIP" data-url="' . $slipUrl . '">Picking slip</button>';
+    }
+    return $out;
+};
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -153,17 +208,19 @@ $needsApproval = psReprintNeedsApproval();
 </head>
 <body class="ps-app" data-needs-approval="<?php echo $needsApproval ? '1' : '0'; ?>">
 <?php ps_open(); ?>
-    <h1>Receipts</h1>
-    <p>Branch: <?php echo htmlspecialchars($workingBranch, ENT_QUOTES, 'UTF-8'); ?></p>
+    <h1><?php echo $tillOnly ? 'Receipts' : 'Receipts &amp; sales report'; ?></h1>
+    <p>Branch: <?php echo $h($workingBranch); ?></p>
     <?php if ($tillOnly): ?>
         <p class="ps-field-hint">Your <?php echo (int)PS_OPERATOR_TILL_RECEIPT_LIMIT; ?> most recent receipts<?php echo psReprintNeedsApproval() ? '. Reprinting needs a supervisor.' : '.'; ?></p>
     <?php endif; ?>
     <?php if ($settingError !== ''): ?>
-        <div class="ps-alert ps-alert-destructive"><?php echo htmlspecialchars($settingError, ENT_QUOTES, 'UTF-8'); ?></div>
+        <div class="ps-alert ps-alert-destructive"><?php echo $h($settingError); ?></div>
     <?php elseif (!empty($_GET['slip_setting'])): ?>
         <div class="ps-alert ps-alert-success">Setting saved.</div>
     <?php endif; ?>
-    <?php if (psCashControlsLevel() === 'admin'): ?>
+    <?php if ($isAdmin): ?>
+    <details class="ps-card ps-receipt-settings"<?php echo (!empty($_GET['slip_setting']) || $settingError !== '') ? ' open' : ''; ?>>
+    <summary><strong>Receipt settings</strong> <span class="ps-muted">— picking slip, order numbers, Sit in / Take away, invoice logo</span></summary>
     <form method="post" action="all_receipts.php" class="ps-card" style="padding:14px 16px;margin:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <?php echo psCsrfField(); ?>
         <div style="flex:1;min-width:260px">
@@ -203,7 +260,7 @@ $needsApproval = psReprintNeedsApproval();
             <strong>Logo on the A4 invoice:</strong> <?php echo $invoiceLogo ? 'Uploaded' : 'None'; ?>
             <div class="ps-field-hint">Shown at the top left of the A4 invoice (the receipt PDF). PNG or JPEG up to 500 KB; a wide logo on a white background looks best.</div>
             <?php if ($invoiceLogo): ?>
-                <img src="<?php echo htmlspecialchars($invoiceLogo, ENT_QUOTES, 'UTF-8'); ?>" alt="Current invoice logo" style="max-height:56px;max-width:200px;margin-top:8px;background:#fff;padding:4px;border-radius:6px">
+                <img src="<?php echo $h($invoiceLogo); ?>" alt="Current invoice logo" style="max-height:56px;max-width:200px;margin-top:8px;background:#fff;padding:4px;border-radius:6px">
             <?php endif; ?>
         </div>
         <input class="ps-input" type="file" name="invoice_logo" accept="image/png,image/jpeg" style="max-width:260px">
@@ -212,14 +269,16 @@ $needsApproval = psReprintNeedsApproval();
             <button type="submit" name="invoice_logo_action" value="remove" class="ps-btn ps-btn-outline" formnovalidate>Remove</button>
         <?php endif; ?>
     </form>
+    </details>
     <?php endif; ?>
 
+<?php if ($tillOnly): ?>
     <form method="POST" action="">
         <?php echo psCsrfField(); ?>
         <label for="search">Customer</label>
-        <input type="text" id="search" name="search" value="<?php echo htmlspecialchars($search, ENT_QUOTES, 'UTF-8'); ?>">
+        <input type="text" id="search" name="search" value="<?php echo $h($search); ?>">
         <label for="date_search">Date</label>
-        <input type="text" id="date_search" name="date_search" value="<?php echo htmlspecialchars($date_search, ENT_QUOTES, 'UTF-8'); ?>">
+        <input type="text" id="date_search" name="date_search" value="<?php echo $h($date_search); ?>">
         <button type="submit">Search</button>
     </form>
 
@@ -229,58 +288,232 @@ $needsApproval = psReprintNeedsApproval();
             <tr>
                 <?php if ($showOrderCol): ?><th>Order</th><?php endif; ?>
                 <?php if ($showDineCol): ?><th>Sit in / Take away</th><?php endif; ?>
-                <th>Invoice</th>
-                <th>Customer</th>
-                <th>Total</th>
-                <th>Date</th>
-                <th>Cashier</th>
-                <th>Method</th>
-                <th>Status</th>
-                <th>Reprint</th>
+                <th>Invoice</th><th>Customer</th><th>Total</th><th>Date</th><th>Cashier</th><th>Method</th><th>Status</th><th>Reprint</th>
             </tr>
         </thead>
         <tbody>
             <?php if ($receipts_data): ?>
                 <?php foreach ($receipts_data as $row): ?>
-                    <?php
-                    $inv = (string)($row['invoice_number'] ?? '');
-                    $invEsc = htmlspecialchars($inv, ENT_QUOTES, 'UTF-8');
-                    $printUrl = htmlspecialchars('receipt_print.php?invoice_number=' . rawurlencode($inv), ENT_QUOTES, 'UTF-8');
-                    $pdfUrl = htmlspecialchars('my_receipt.php?invoice_number=' . rawurlencode($inv), ENT_QUOTES, 'UTF-8');
-                    $slipUrl = htmlspecialchars('picking_slip_print.php?invoice_number=' . rawurlencode($inv), ENT_QUOTES, 'UTF-8');
-                    $rowStatus = strtoupper(trim((string)($row['status'] ?? '')));
-                    $completed = $rowStatus !== 'CANCELLED' && $rowStatus !== '';
-                    $slipOriginal = $pickingOn && $completed && !psPickingSlipOriginalPrinted($conn, $inv);
-                    ?>
                     <tr>
-                        <?php if ($showOrderCol): ?><td class="nowrap"><strong><?php echo htmlspecialchars((string)($row['order_no'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></strong></td><?php endif; ?>
-                        <?php if ($showDineCol): ?><td class="nowrap"><?php echo htmlspecialchars(psDineOptionLabel($row['dine_option'] ?? null), ENT_QUOTES, 'UTF-8'); ?></td><?php endif; ?>
-                        <td><?php echo $invEsc; ?></td>
-                        <td><?php echo htmlspecialchars((string)($row['customer'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                        <?php if ($showOrderCol): ?><td class="nowrap"><strong><?php echo $h($row['order_no'] ?? ''); ?></strong></td><?php endif; ?>
+                        <?php if ($showDineCol): ?><td class="nowrap"><?php echo $h(psDineOptionLabel($row['dine_option'] ?? null)); ?></td><?php endif; ?>
+                        <td><?php echo $h($row['invoice_number'] ?? ''); ?></td>
+                        <td><?php echo $h($row['customer'] ?? ''); ?></td>
                         <td class="num"><?php echo psFxrOne($conn, $fxR, $row['currency'] ?? null, $row['totalz'] ?? '0', $row['base_total'] ?? null, ['rate' => (string)($row['fx_rate'] ?? '')]); ?></td>
-                        <td><?php echo htmlspecialchars((string)($row['date_'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
-                        <td><?php echo htmlspecialchars((string)($row['cashier'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
-                        <td><?php echo htmlspecialchars((string)($row['method'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
-                        <td><?php echo htmlspecialchars((string)($row['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
-                        <td class="nowrap">
-                            <?php if ($completed): ?>
-                                <button type="button" class="ps-btn ps-btn-outline ps-btn-sm" data-reprint data-label="Receipt" data-invoice="<?php echo $invEsc; ?>" data-doc="RECEIPT" data-url="<?php echo $printUrl; ?>">Receipt</button>
-                                <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-reprint data-label="Receipt PDF" data-invoice="<?php echo $invEsc; ?>" data-doc="RECEIPT_PDF" data-url="<?php echo $pdfUrl; ?>">PDF</button>
-                                <?php if ($slipOriginal): ?>
-                                    <a class="ps-btn ps-btn-ghost ps-btn-sm" href="<?php echo $slipUrl; ?>" target="_blank" rel="noopener" title="The picking slip has not printed yet">Print picking slip</a>
-                                <?php elseif ($pickingOn): ?>
-                                    <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-reprint data-label="Picking slip" data-invoice="<?php echo $invEsc; ?>" data-doc="PICKING_SLIP" data-url="<?php echo $slipUrl; ?>">Picking slip</button>
-                                <?php endif; ?>
-                            <?php endif; ?>
-                        </td>
+                        <td><?php echo $h($row['date_'] ?? ''); ?></td>
+                        <td><?php echo $h($row['cashier'] ?? ''); ?></td>
+                        <td><?php echo $h($row['method'] ?? ''); ?></td>
+                        <td><?php echo $h($row['status'] ?? ''); ?></td>
+                        <td class="nowrap"><?php echo $reprintCell($row); ?></td>
                     </tr>
                 <?php endforeach; ?>
             <?php else: ?>
-                <tr><td colspan="<?php echo $showOrderCol ? 9 : 8; ?>">No receipts found.</td></tr>
+                <tr><td colspan="<?php echo 8 + ($showOrderCol ? 1 : 0) + ($showDineCol ? 1 : 0); ?>">No receipts found.</td></tr>
             <?php endif; ?>
         </tbody>
     </table>
     </div>
+<?php else: ?>
+    <?php
+    $presets = psSalesStatementPresets();
+    $presetDates = [];
+    foreach (array_keys($presets) as $pk) {
+        if ($pk !== 'custom' && ($pr = psSalesStatementPresetRange($pk))) {
+            $presetDates[$pk] = $pr;
+        }
+    }
+    $branchOptions = $isAdmin && function_exists('psBranchAuthorisedRegisteredNames') ? psBranchAuthorisedRegisteredNames($conn) : [];
+    $currencyOptions = $sst['currencies'] ?? [];
+    $cur = static fn(string $k) => (string)($sst[$k] ?? '');
+    ?>
+    <section class="ps-card ps-sst-filters" aria-label="Sales report filters">
+        <form method="get" action="all_receipts.php" class="filter-form" id="sstForm">
+            <div>
+                <label for="sst_period">Period</label>
+                <select id="sst_period" name="period">
+                    <?php foreach ($presets as $pk => $pl): ?>
+                        <option value="<?php echo $h($pk); ?>"<?php echo ($sst['period'] ?? 'this_month') === $pk ? ' selected' : ''; ?>
+                            <?php if (isset($presetDates[$pk])): ?> data-from="<?php echo $h($presetDates[$pk][0]); ?>" data-to="<?php echo $h($presetDates[$pk][1]); ?>"<?php endif; ?>><?php echo $h($pl); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div>
+                <label for="sst_from">Start date</label>
+                <input type="date" id="sst_from" name="from_date" value="<?php echo $h($sst['from_date'] ?? ($_GET['from_date'] ?? '')); ?>">
+            </div>
+            <div>
+                <label for="sst_to">End date</label>
+                <input type="date" id="sst_to" name="to_date" value="<?php echo $h($sst['to_date'] ?? ($_GET['to_date'] ?? '')); ?>">
+            </div>
+            <?php if ($isAdmin && $branchOptions): ?>
+            <div>
+                <label for="sst_branch">Branch</label>
+                <select id="sst_branch" name="branch">
+                    <option value="__all__"<?php echo !empty($sst['all_branches']) ? ' selected' : ''; ?>>All branches</option>
+                    <?php foreach ($branchOptions as $bn): ?>
+                        <option value="<?php echo $h($bn); ?>"<?php echo empty($sst['all_branches']) && $cur('branch') === $bn ? ' selected' : ''; ?>><?php echo $h(function_exists('psBranchLabelText') ? psBranchLabelText($bn) : $bn); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <?php endif; ?>
+            <div>
+                <label for="sst_method">Payment method</label>
+                <select id="sst_method" name="method">
+                    <?php foreach (psSalesStatementMethods() as $mk => $ml): ?>
+                        <option value="<?php echo $h($mk); ?>"<?php echo $cur('method') === (string)$mk ? ' selected' : ''; ?>><?php echo $h($ml); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <?php if (count($currencyOptions) > 1): ?>
+            <div>
+                <label for="sst_currency">Currency</label>
+                <select id="sst_currency" name="currency">
+                    <option value="">All currencies</option>
+                    <?php foreach ($currencyOptions as $cc): ?>
+                        <option value="<?php echo $h($cc); ?>"<?php echo $cur('currency') === $cc ? ' selected' : ''; ?>><?php echo $h($cc); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <?php endif; ?>
+            <div>
+                <label for="sst_status">Sales</label>
+                <select id="sst_status" name="status">
+                    <?php foreach (psSalesStatementStatuses() as $sk => $sl): ?>
+                        <option value="<?php echo $h($sk); ?>"<?php echo ($sst['sst_status'] ?? 'all') === $sk ? ' selected' : ''; ?>><?php echo $h($sl); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div>
+                <label for="sst_q">Receipt or customer</label>
+                <input type="search" id="sst_q" name="q" value="<?php echo $h($sst['q'] ?? ($_GET['q'] ?? '')); ?>" placeholder="Receipt no. or name">
+            </div>
+            <div class="ps-sst-actions">
+                <button type="submit" class="ps-btn ps-btn-default">Generate report</button>
+                <a class="ps-btn ps-btn-outline" href="all_receipts.php">Reset filters</a>
+            </div>
+        </form>
+    </section>
+
+    <?php if ($sstError !== ''): ?>
+        <div class="ps-alert ps-alert-destructive"><?php echo $h($sstError); ?></div>
+    <?php elseif ($sst !== null && $sstSum !== null): ?>
+        <?php $q = psSalesStatementQuery($sst); ?>
+        <div class="ps-sst-head">
+            <p class="ps-sst-period"><strong><?php echo $h(date('j M Y', strtotime($sst['from_date'])) . ' – ' . date('j M Y', strtotime($sst['to_date']))); ?></strong>
+                <span class="ps-muted">· <?php echo !empty($sst['all_branches']) ? 'All branches' : $h(function_exists('psBranchLabelText') ? psBranchLabelText($sst['branch']) : $sst['branch']); ?></span></p>
+            <div class="ps-sst-export" aria-label="Download this report">
+                <span class="ps-muted">Download:</span>
+                <a class="ps-btn ps-btn-outline ps-btn-sm" href="?<?php echo $h(http_build_query($q + ['export' => 'pdf'])); ?>">PDF</a>
+                <a class="ps-btn ps-btn-outline ps-btn-sm" href="?<?php echo $h(http_build_query($q + ['export' => 'xlsx'])); ?>">Excel</a>
+                <a class="ps-btn ps-btn-outline ps-btn-sm" href="?<?php echo $h(http_build_query($q + ['export' => 'csv'])); ?>">CSV</a>
+            </div>
+        </div>
+
+        <?php if (!$sstSum['by_currency']): ?>
+            <div class="ps-card" style="padding:16px">No sales for these filters.</div>
+        <?php endif; ?>
+        <?php foreach ($sstSum['by_currency'] as $c): $cu = $c['currency']; ?>
+            <div class="ps-kpi-grid ps-sst-kpis" aria-label="Totals in <?php echo $h($cu); ?>">
+                <div class="ps-kpi"><div class="ps-kpi-label">Total sales (<?php echo $h($cu); ?>)</div><div class="ps-kpi-value"><?php echo $money($c['total'], $cu); ?></div>
+                    <div class="ps-kpi-sub">Sales less refunds: <?php echo $money($c['net'], $cu); ?></div></div>
+                <div class="ps-kpi"><div class="ps-kpi-label">Transactions</div><div class="ps-kpi-value"><?php echo (int)$c['txn_count']; ?></div></div>
+                <div class="ps-kpi"><div class="ps-kpi-label">Items sold</div><div class="ps-kpi-value"><?php echo $h($c['items']); ?></div></div>
+                <div class="ps-kpi"><div class="ps-kpi-label">Average sale</div><div class="ps-kpi-value"><?php echo $money($c['avg'], $cu); ?></div></div>
+                <div class="ps-kpi"><div class="ps-kpi-label">Refunds</div><div class="ps-kpi-value"><?php echo $money($c['refunds'], $cu); ?></div>
+                    <div class="ps-kpi-sub"><?php echo (int)$c['refund_count']; ?> processed in the period</div></div>
+                <div class="ps-kpi"><div class="ps-kpi-label">Tax</div><div class="ps-kpi-value"><?php echo $money($c['tax'], $cu); ?></div>
+                    <div class="ps-kpi-sub">Discounts: <?php echo $money($c['discount'], $cu); ?></div></div>
+            </div>
+        <?php endforeach; ?>
+        <?php if (!empty($sstSum['base']['multi'])): ?>
+            <p class="ps-field-hint">Each currency is totalled on its own. All currencies together, in <?php echo $h($sstSum['base']['currency']); ?> at the rate stored with each sale:
+                <strong><?php echo $money($sstSum['base']['total'], $sstSum['base']['currency']); ?></strong><?php echo (int)$sstSum['base']['missing'] > 0 ? ' (' . (int)$sstSum['base']['missing'] . ' sale(s) without a stored rate left out)' : ''; ?>.</p>
+        <?php endif; ?>
+        <?php if ((int)$sstSum['legacy_count'] > 0 && $sst['sst_status'] === 'all'): ?>
+            <p class="ps-field-hint">Includes <?php echo (int)$sstSum['legacy_count']; ?> older sale(s) recorded before payment methods were tracked — shown as “Not recorded”.</p>
+        <?php endif; ?>
+
+        <?php if (count($sstSum['months']) > 1): ?>
+        <details class="ps-card ps-sst-months">
+            <summary><strong>Sales by month</strong></summary>
+            <div class="ps-table-wrap">
+                <table class="ps-table">
+                    <thead><tr><th>Month</th><th>Currency</th><th class="num">Transactions</th><th class="num">Total sales</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($sstSum['months'] as $mo): ?>
+                        <tr><td><?php echo $h($mo['label']); ?></td><td><?php echo $h($mo['currency']); ?></td><td class="num"><?php echo (int)$mo['txn_count']; ?></td><td class="num"><?php echo $money($mo['total'], $mo['currency']); ?></td></tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        <?php endif; ?>
+
+        <div class="ps-table-wrap">
+        <table class="ps-table ps-sst-table">
+            <thead>
+                <tr>
+                    <?php if ($showOrderCol): ?><th>Order</th><?php endif; ?>
+                    <?php if ($showDineCol): ?><th>Sit in / Take away</th><?php endif; ?>
+                    <th>Receipt</th><th>Date &amp; time</th><th>Customer</th><th class="num">Items</th><th>Payment</th><th>Currency</th>
+                    <th class="num">Subtotal</th><th class="num">Discount</th><th class="num">Tax</th><th class="num">Total</th><th>Status</th><th>Reprint</th>
+                </tr>
+            </thead>
+            <tbody>
+            <?php if ($receipts_data): ?>
+                <?php foreach ($receipts_data as $row): $cu = (string)$row['sale_cur']; ?>
+                    <tr>
+                        <?php if ($showOrderCol): ?><td class="nowrap"><strong><?php echo $h($row['order_no'] ?? ''); ?></strong></td><?php endif; ?>
+                        <?php if ($showDineCol): ?><td class="nowrap"><?php echo $h(psDineOptionLabel($row['dine_option'] ?? null)); ?></td><?php endif; ?>
+                        <td class="nowrap"><?php echo $h($row['invoice_number']); ?><?php echo !empty($sst['all_branches']) ? '<br><small class="ps-muted">' . $h(function_exists('psBranchLabelText') ? psBranchLabelText($row['branch']) : $row['branch']) . '</small>' : ''; ?></td>
+                        <td class="nowrap"><?php echo $h($row['sale_date']); ?></td>
+                        <td><?php echo $h($row['customer_display']); ?></td>
+                        <td class="num"><?php echo $h($row['items']); ?></td>
+                        <td><?php echo $h($row['method_label']); ?></td>
+                        <td><?php echo $h($cu); ?></td>
+                        <td class="num"><?php echo $money($row['subtotal'], $cu); ?></td>
+                        <td class="num"><?php echo (float)$row['discount'] > 0 ? $money($row['discount'], $cu) : '<span class="ps-muted">—</span>'; ?></td>
+                        <td class="num"><?php echo $row['tax_value'] === null ? '<span class="ps-muted" title="Tax not recorded on this sale">—</span>' : $money($row['tax_value'], $cu); ?></td>
+                        <td class="num"><strong><?php echo $money($row['total_value'], $cu); ?></strong></td>
+                        <td><span class="ps-sst-status ps-sst-<?php echo $h(strtolower(str_replace(' ', '-', $row['status_label']))); ?>"><?php echo $h($row['status_label']); ?></span><?php
+                            echo $row['status_label'] === 'Partly refunded' ? '<br><small class="ps-muted">' . $money($row['refunded'], $cu) . ' back</small>' : ''; ?></td>
+                        <td class="nowrap"><?php echo $reprintCell($row); ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            <?php else: ?>
+                <tr><td colspan="<?php echo 12 + ($showOrderCol ? 1 : 0) + ($showDineCol ? 1 : 0); ?>">No sales for these filters.</td></tr>
+            <?php endif; ?>
+            </tbody>
+        </table>
+        </div>
+        <?php if ($sstPages > 1): ?>
+            <nav class="ps-sst-pages" aria-label="Pages">
+                <?php if ($sstPage > 1): ?><a class="ps-btn ps-btn-outline ps-btn-sm" href="?<?php echo $h(http_build_query($q + ['page' => $sstPage - 1])); ?>">← Newer</a><?php endif; ?>
+                <span>Page <?php echo $sstPage; ?> of <?php echo $sstPages; ?> · <?php echo (int)$sstSum['txn_count']; ?> sales</span>
+                <?php if ($sstPage < $sstPages): ?><a class="ps-btn ps-btn-outline ps-btn-sm" href="?<?php echo $h(http_build_query($q + ['page' => $sstPage + 1])); ?>">Older →</a><?php endif; ?>
+            </nav>
+        <?php endif; ?>
+    <?php endif; ?>
+    <script>
+    (function () {
+        var form = document.getElementById('sstForm');
+        if (!form) return;
+        var period = document.getElementById('sst_period'), from = document.getElementById('sst_from'), to = document.getElementById('sst_to');
+        // A quick range fills in its dates; typing a date switches the period to Custom.
+        period.addEventListener('change', function () {
+            var o = period.options[period.selectedIndex];
+            if (o.dataset.from) { from.value = o.dataset.from; to.value = o.dataset.to; }
+        });
+        [from, to].forEach(function (el) { el.addEventListener('change', function () { period.value = 'custom'; }); });
+        // Dates are only sent for Custom (the server works out every quick range itself).
+        form.addEventListener('submit', function () {
+            var custom = period.value === 'custom';
+            from.disabled = !custom; to.disabled = !custom;
+            setTimeout(function () { from.disabled = false; to.disabled = false; }, 0);
+        });
+    })();
+    </script>
+<?php endif; ?>
 <?php echo psReprintDialogHtml(); ?>
 <?php ps_close(); mysqli_close($conn); ?>
 </body>

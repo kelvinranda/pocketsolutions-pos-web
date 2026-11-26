@@ -1393,3 +1393,19 @@ body.ps-app .ps-zmode label { display: inline-flex; gap: 6px; align-items: cente
 body.ps-app .ps-zsession-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 18px; margin: 0; }
 body.ps-app .ps-zsession-head dt { color: var(--ps-muted); font-size: 12px; }
 body.ps-app .ps-zsession-head dd { margin: 0 0 6px; font-weight: 600; }
+
+/* 2026-11-26: Receipts & sales report (all_receipts.php) */
+body.ps-app .ps-receipt-settings { padding: 10px 16px; margin: 12px 0; }
+body.ps-app .ps-receipt-settings > summary { cursor: pointer; padding: 4px 0; }
+body.ps-app .ps-sst-filters { padding: 14px 16px; margin: 12px 0; }
+body.ps-app .ps-sst-actions { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+body.ps-app .ps-sst-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 8px; }
+body.ps-app .ps-sst-period { margin: 0; }
+body.ps-app .ps-sst-export { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+body.ps-app .ps-sst-kpis { margin-bottom: 10px; }
+body.ps-app .ps-sst-months { padding: 10px 16px; margin: 10px 0 14px; }
+body.ps-app .ps-sst-months > summary { cursor: pointer; padding: 4px 0; }
+body.ps-app .ps-sst-pages { display: flex; gap: 12px; align-items: center; justify-content: center; margin: 14px 0; flex-wrap: wrap; }
+body.ps-app .ps-sst-status { font-weight: 600; white-space: nowrap; }
+body.ps-app .ps-sst-cancelled { color: var(--ps-danger, #e5484d); }
+body.ps-app .ps-sst-refunded, body.ps-app .ps-sst-partly-refunded { color: #d4a017; }
