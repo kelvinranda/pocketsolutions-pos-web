@@ -6,6 +6,7 @@
 if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
 require 'pockets_config.php';
 require_once __DIR__ . '/includes/cash_reporting.php';
+require_once __DIR__ . '/includes/cash_shortage_view.php';
 require_once __DIR__ . '/includes/ps_layout.php';
 
 $conn = psDbConnect($servername, $username, $password, $dbname);
@@ -46,6 +47,8 @@ if ($signedIn && isset($_GET['export']) && (string)$_GET['export'] === 'csv') {
 
 $branchOptions = [];
 $registerOptions = [];
+$sessionChoices = [];
+$shortage = ['ok' => true, 'rows' => [], 'totals' => []];
 if ($signedIn) {
     $branchOptions = psAuthorisedProductBranches($conn);
     $result = psCashReportingClosureReport($conn, $filters);
@@ -54,6 +57,9 @@ if ($signedIn) {
         $result = null;
     } else {
         $registerOptions = psCashReportingRegisterOptions($conn, $result['filters'] ?? []);
+        // 2026-11-26: pick one session; short / over per cashier from each closed session's last count.
+        $sessionChoices = psCashReportingSessionChoices($conn, array_merge($result['filters'], ['till_session_id' => 0]));
+        $shortage = psCashReportingVarianceByCashier($conn, $result['filters'], true);
     }
 } else {
     $error = 'You must be signed in to view this report.';
@@ -107,6 +113,7 @@ $N = static fn(?array $mix): string => $mix ? psFxrAmount($conn, $fx, $mix, ['na
                     </option>
                 <?php endforeach; ?>
             </select>
+            <?php echo psCashSessionSelectHtml($sessionChoices, (int)$filters['till_session_id']); ?>
             <input type="text" name="cashier" placeholder="Cashier" value="<?php echo htmlspecialchars((string)$filters['cashier'], ENT_QUOTES, 'UTF-8'); ?>">
             <select name="status">
                 <option value="">All variance statuses</option>
@@ -128,17 +135,21 @@ $N = static fn(?array $mix): string => $mix ? psFxrAmount($conn, $fx, $mix, ['na
         <?php endif; ?>
 
         <?php if ($result): ?>
+            <?php echo psCashShortageSummaryHtml($conn, $shortage, (int)$filters['till_session_id'] > 0
+                ? 'the closing count of session #' . (int)$filters['till_session_id']
+                : 'the closing count of each till closed in this selection'); ?>
+            <h2 class="ps-card-title" style="margin:18px 0 8px">Every closed till</h2>
             <table>
                 <thead>
                     <tr>
                         <th>Session</th><th>Branch</th><th>Till</th><th>Cashier</th><th>Opened</th><th>Closed</th>
-                        <th>Float</th><th>Expected</th><th>Actual</th><th>Variance<br><small>base drawer, then other drawers</small></th><th>Status</th>
+                        <th>Float</th><th>Expected</th><th>Actual</th><th class="num">Short<br><small>base drawer, then other drawers</small></th><th class="num">Over</th><th>Status</th>
                         <th>Final recon</th><th>Notes</th><th>Closed by</th>
                     </tr>
                 </thead>
                 <tbody>
                 <?php if (empty($result['rows'])): ?>
-                    <tr><td colspan="14">No rows.</td></tr>
+                    <tr><td colspan="15">No rows.</td></tr>
                 <?php else: foreach ($result['rows'] as $row): ?>
                     <?php $st = strtoupper(trim((string)($row['reconciliation_status'] ?? ''))); ?>
                     <tr>
@@ -151,10 +162,23 @@ $N = static fn(?array $mix): string => $mix ? psFxrAmount($conn, $fx, $mix, ['na
                         <td class="num"><?php echo $C($row['opening_float'], null); ?></td>
                         <td class="num"><?php echo $C($row['expected_cash'], null); ?></td>
                         <td class="num"><?php echo $C($row['actual_cash'], null); ?></td>
-                        <td class="num"><?php echo $C($row['variance'], null); ?><?php foreach (($row['currency_counts'] ?? []) as $cc => $cr): ?><br><small><?php echo htmlspecialchars($cc, ENT_QUOTES, 'UTF-8'); ?> drawer: expected <?php echo $C($cr['expected_cash'], $cc); ?>, counted <?php echo $C($cr['counted_cash'], $cc); ?>, variance <?php echo $C($cr['variance'], $cc); ?></small><?php endforeach; ?></td>
-                        <td class="<?php echo htmlspecialchars($st, ENT_QUOTES, 'UTF-8'); ?>">
-                            <?php echo htmlspecialchars((string)($row['variance_status_label'] ?? $st), ENT_QUOTES, 'UTF-8'); ?>
-                        </td>
+                        <?php
+                        // 2026-11-26: short and over as their own columns (base drawer first, then each other drawer).
+                        $soShort = [];
+                        $soOver = [];
+                        $drawers = [[$fx['base'], (float)$row['variance']]];
+                        foreach (($row['currency_counts'] ?? []) as $cc => $cr) {
+                            $drawers[] = [(string)$cc, (float)$cr['variance']];
+                        }
+                        foreach ($drawers as [$dc, $dv]) {
+                            $tag = count($drawers) > 1 ? ' <small>' . htmlspecialchars($dc, ENT_QUOTES, 'UTF-8') . '</small>' : '';
+                            if ($dv < 0) { $soShort[] = psCashShortMoney($conn, number_format(-$dv, 2, '.', ''), $dc, 'short') . $tag; }
+                            if ($dv > 0) { $soOver[] = psCashShortMoney($conn, number_format($dv, 2, '.', ''), $dc, 'over') . $tag; }
+                        }
+                        ?>
+                        <td class="num"><?php echo $soShort ? implode('<br>', $soShort) : '<span class="ps-muted">—</span>'; ?></td>
+                        <td class="num"><?php echo $soOver ? implode('<br>', $soOver) : '<span class="ps-muted">—</span>'; ?></td>
+                        <td><span class="ps-badge ps-badge-<?php echo htmlspecialchars($st, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars((string)($row['variance_status_label'] ?? $st), ENT_QUOTES, 'UTF-8'); ?></span></td>
                         <td><?php echo (int)($row['final_reconciliation_id'] ?? 0); ?></td>
                         <td><?php echo htmlspecialchars((string)($row['closure_notes'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
                         <td><?php echo htmlspecialchars((string)($row['closed_by'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>

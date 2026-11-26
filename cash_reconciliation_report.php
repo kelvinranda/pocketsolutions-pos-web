@@ -5,6 +5,7 @@
 if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
 require 'pockets_config.php';
 require_once __DIR__ . '/includes/cash_reporting.php';
+require_once __DIR__ . '/includes/cash_shortage_view.php';
 require_once __DIR__ . '/includes/ps_layout.php';
 
 $conn = psDbConnect($servername, $username, $password, $dbname);
@@ -46,6 +47,8 @@ if ($signedIn && isset($_GET['export']) && (string)$_GET['export'] === 'csv') {
 
 $branchOptions = [];
 $registerOptions = [];
+$sessionChoices = [];
+$shortage = ['ok' => true, 'rows' => [], 'totals' => []];
 if ($signedIn) {
     $branchOptions = psAuthorisedProductBranches($conn);
     $result = psCashReportingReconciliationReport($conn, $filters);
@@ -54,6 +57,9 @@ if ($signedIn) {
         $result = null;
     } else {
         $registerOptions = psCashReportingRegisterOptions($conn, $result['filters'] ?? []);
+        // 2026-11-26: pick one session; short / over per cashier from each session's last count.
+        $sessionChoices = psCashReportingSessionChoices($conn, array_merge($result['filters'], ['till_session_id' => 0]));
+        $shortage = psCashReportingVarianceByCashier($conn, $result['filters'], false);
     }
 } else {
     $error = 'You must be signed in to view this report.';
@@ -106,6 +112,7 @@ $N = static fn(?array $mix): string => $mix ? psFxrAmount($conn, $fx, $mix, ['na
                     </option>
                 <?php endforeach; ?>
             </select>
+            <?php echo psCashSessionSelectHtml($sessionChoices, (int)$filters['till_session_id']); ?>
             <input type="text" name="cashier" placeholder="Cashier" value="<?php echo htmlspecialchars((string)$filters['cashier'], ENT_QUOTES, 'UTF-8'); ?>">
             <select name="status">
                 <option value="">All variance statuses</option>
@@ -116,7 +123,7 @@ $N = static fn(?array $mix): string => $mix ? psFxrAmount($conn, $fx, $mix, ['na
                 <?php endforeach; ?>
             </select>
             <select name="session_status">
-                <option value="">Any session</option>
+                <option value="">Open and closed</option>
                 <option value="OPEN"<?php echo strtoupper((string)$filters['session_status']) === 'OPEN' ? ' selected' : ''; ?>>Open</option>
                 <option value="CLOSED"<?php echo strtoupper((string)$filters['session_status']) === 'CLOSED' ? ' selected' : ''; ?>>Closed</option>
             </select>
@@ -132,23 +139,20 @@ $N = static fn(?array $mix): string => $mix ? psFxrAmount($conn, $fx, $mix, ['na
         <?php endif; ?>
 
         <?php if ($result): ?>
-            <?php $vt = $result['variance_totals'] ?? []; ?>
-            <p class="hint">
-                Balanced: <?php echo (int)($vt['balanced_count'] ?? 0); ?> |
-                Shortages: <?php echo (int)($vt['shortage_count'] ?? 0); ?> (<?php echo $N($vt['fx_shortage'] ?? []); ?>) |
-                Surpluses: <?php echo (int)($vt['surplus_count'] ?? 0); ?> (<?php echo $N($vt['fx_surplus'] ?? []); ?>)
-                — shortage and surplus are not netted.
-            </p>
+            <?php echo psCashShortageSummaryHtml($conn, $shortage, (int)$filters['till_session_id'] > 0
+                ? 'the last count of session #' . (int)$filters['till_session_id']
+                : 'the last count of each session in this selection (a recount replaces the earlier count)'); ?>
+            <h2 class="ps-card-title" style="margin:18px 0 8px">Every count</h2>
             <table>
                 <thead>
                     <tr>
                         <th>Session</th><th>Branch</th><th>Till</th><th>Cashier</th><th>Recon date</th>
-                        <th>Drawer</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Status</th><th>Notes</th><th>By</th><th>Session status</th>
+                        <th>Drawer</th><th>Expected</th><th>Counted</th><th class="num">Short</th><th class="num">Over</th><th>Status</th><th>Notes</th><th>By</th><th>Session status</th>
                     </tr>
                 </thead>
                 <tbody>
                 <?php if (empty($result['rows'])): ?>
-                    <tr><td colspan="12">No rows.</td></tr>
+                    <tr><td colspan="14">No rows.</td></tr>
                 <?php else: foreach ($result['rows'] as $row): ?>
                     <tr>
                         <td><a href="cash_session_view.php?id=<?php echo (int)$row['till_session_id']; ?>">#<?php echo (int)$row['till_session_id']; ?></a></td>
@@ -159,8 +163,8 @@ $N = static fn(?array $mix): string => $mix ? psFxrAmount($conn, $fx, $mix, ['na
                         <td><?php $dc = psFxNormalizeCode($row['currency'] ?? ''); echo $dc !== '' ? htmlspecialchars($dc, ENT_QUOTES, 'UTF-8') : htmlspecialchars($fx['base'], ENT_QUOTES, 'UTF-8') . ' <span class="fxa-tag" title="Counted before drawer currencies were recorded">legacy</span>'; ?></td>
                         <td class="num"><?php echo $C($row['expected_cash'], $row['currency'] ?? null); ?></td>
                         <td class="num"><?php echo $C($row['counted_cash'], $row['currency'] ?? null); ?></td>
-                        <td class="num"><?php echo $C($row['variance'], $row['currency'] ?? null); ?></td>
-                        <td><?php echo htmlspecialchars((string)($row['status_label'] ?? $row['status']), ENT_QUOTES, 'UTF-8'); ?></td>
+                        <?php echo psCashShortOverCells($conn, $row['variance'], psFxNormalizeCode($row['currency'] ?? '') ?: $fx['base']); ?>
+                        <td><span class="ps-badge ps-badge-<?php echo htmlspecialchars(strtoupper((string)$row['status']), ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars((string)($row['status_label'] ?? $row['status']), ENT_QUOTES, 'UTF-8'); ?></span></td>
                         <td><?php echo htmlspecialchars((string)($row['notes'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
                         <td><?php echo htmlspecialchars((string)($row['reconciled_by'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
                         <td><?php echo htmlspecialchars((string)($row['session_status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>

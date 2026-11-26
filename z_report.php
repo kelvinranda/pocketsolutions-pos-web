@@ -29,7 +29,43 @@ $zIn = isset($_POST['start_date']) ? $_POST : $_GET;
 $zWhere = "branch = ? AND COALESCE(status, '') <> 'CANCELLED'";
 $zTypes = 's';
 $zParams = [(string)$zScope['branch']];
-if (!empty($zIn['start_date']) && !empty($zIn['end_date'])) {
+
+// 2026-11-26: Z report for one till session (a shift, open to close) as well as for dates.
+require_once __DIR__ . '/includes/cash_reporting.php';
+require_once __DIR__ . '/includes/cash_shortage_view.php';
+require_once __DIR__ . '/includes/sales_reporting.php';
+$zBySession = (string)($zIn['by'] ?? '') === 'session';
+$zSessionId = $zBySession ? max(0, (int)($zIn['till_session_id'] ?? 0)) : 0;
+$zSession = null;
+$zSessionError = '';
+$zSessionChoices = psCashReportingSessionChoices($conn, ['branch' => (string)$zScope['branch'], 'all_branches' => false], 150);
+if ($zSessionId > 0) {
+    $st = mysqli_prepare($conn, 'SELECT s.id, s.branch, s.cashier_email, s.status, s.opened_at, s.closed_at, s.opening_float, s.closed_by,
+            r.name AS register_name FROM sessions s LEFT JOIN registers r ON r.id = s.register_id WHERE s.id = ? AND s.branch = ? LIMIT 1');
+    if ($st) {
+        $zBr = (string)$zScope['branch'];
+        mysqli_stmt_bind_param($st, 'is', $zSessionId, $zBr);
+        mysqli_stmt_execute($st);
+        $zSession = mysqli_fetch_assoc(mysqli_stmt_get_result($st)) ?: null;
+        mysqli_stmt_close($st);
+    }
+    if ($zSession === null) {
+        $zSessionError = 'That session is not on this branch.';
+        $zSessionId = 0;
+    }
+}
+$zSessionCash = [];
+$zMethods = null;
+if ($zBySession && $zSession !== null) {
+    $zWhere .= ' AND till_session_id = ?';
+    $zTypes .= 'i';
+    $zParams[] = $zSessionId;
+    $zSessionCash = psCashReportingSessionCashCounts($conn, $zSessionId);
+    $zMethods = psSalesReportingPaymentMethods($conn, ['branches' => [(string)$zScope['branch']], 'all_branches' => false,
+        'till_session_id' => $zSessionId, 'fx' => $fx]);
+} elseif ($zBySession) {
+    $zWhere .= ' AND 1=0'; // session mode with no session chosen yet: nothing until one is picked
+} elseif (!empty($zIn['start_date']) && !empty($zIn['end_date'])) {
     $start_date = (string)$zIn['start_date'];
     $end_date = (string)$zIn['end_date'];
     $zWhere .= ' AND date_ BETWEEN ? AND ?';
@@ -84,16 +120,34 @@ $branchLabel = trim((string)($_SESSION['selected_branch'] ?? $_SESSION['branch']
     <a class="ps-btn ps-btn-outline ps-btn-sm" href="admin_dashboard.php">Dashboard</a>
     <a class="ps-btn ps-btn-outline ps-btn-sm" href="cashier_sales.php">Cashier Sales</a>
     <button class="ps-btn ps-btn-outline ps-btn-sm" type="button" onclick="window.print()">Print</button>
-    <a class="ps-btn ps-btn-outline ps-btn-sm" href="generate_pdf.php?start_date=<?php echo urlencode($start_date); ?>&amp;end_date=<?php echo urlencode($end_date); ?><?php echo $fx['cur'] !== '' ? '&amp;fx_cur=' . urlencode($fx['cur']) : ''; ?>">Generate PDF</a>
+    <?php if (!$zBySession): ?><a class="ps-btn ps-btn-outline ps-btn-sm" href="generate_pdf.php?start_date=<?php echo urlencode($start_date); ?>&amp;end_date=<?php echo urlencode($end_date); ?><?php echo $fx['cur'] !== '' ? '&amp;fx_cur=' . urlencode($fx['cur']) : ''; ?>">Generate PDF</a><?php endif; ?>
 </div>
 
 <div class="ps-card">
     <div class="ps-card-header">
         <h2 class="ps-card-title">Filters</h2>
-        <p class="ps-card-desc">Optional date range. Defaults to today when blank.</p>
+        <p class="ps-card-desc">Run the Z report for a date range (today when blank), or for one till session — a shift from open to close.</p>
     </div>
     <div class="ps-card-content">
-        <form method="POST" class="ps-form-inline filter-form">
+        <div class="ps-zmode" role="radiogroup" aria-label="Report by">
+            <label><input type="radio" name="zmode" value="dates" <?php echo $zBySession ? '' : 'checked'; ?> onchange="psZMode(this.value)"> By dates</label>
+            <label><input type="radio" name="zmode" value="session" <?php echo $zBySession ? 'checked' : ''; ?> onchange="psZMode(this.value)"> By session</label>
+        </div>
+        <?php if ($zSessionError !== ''): ?><div class="ps-alert ps-alert-destructive"><?php echo $h($zSessionError); ?></div><?php endif; ?>
+        <form method="GET" class="ps-form-inline filter-form" id="zSessionForm"<?php echo $zBySession ? '' : ' style="display:none !important"'; ?>>
+            <input type="hidden" name="by" value="session">
+            <label>
+                <span class="ps-label">Session</span>
+                <select class="ps-input" name="till_session_id" required>
+                    <option value="">Choose a session…</option>
+                    <?php foreach ($zSessionChoices as $zc): ?>
+                        <option value="<?php echo (int)$zc['id']; ?>"<?php echo (int)$zc['id'] === $zSessionId ? ' selected' : ''; ?>><?php echo $h($zc['label']); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+            <button class="ps-btn ps-btn-default" type="submit">Show</button>
+        </form>
+        <form method="POST" class="ps-form-inline filter-form" id="zDatesForm"<?php echo $zBySession ? ' style="display:none !important"' : ''; ?>>
             <label>
                 <span class="ps-label">Start date</span>
                 <input class="ps-input" type="date" name="start_date" value="<?php echo $h($start_date); ?>" required>
@@ -104,15 +158,47 @@ $branchLabel = trim((string)($_SESSION['selected_branch'] ?? $_SESSION['branch']
             </label>
             <button class="ps-btn ps-btn-default" type="submit">Filter</button>
         </form>
+        <script>
+        function psZMode(v) {
+            // Inline + important: the theme's form layout rules would otherwise keep a hidden form visible.
+            var show = function (id, on) {
+                var el = document.getElementById(id);
+                if (on) { el.style.removeProperty('display'); } else { el.style.setProperty('display', 'none', 'important'); }
+            };
+            show('zSessionForm', v === 'session');
+            show('zDatesForm', v !== 'session');
+        }
+        </script>
     </div>
 </div>
 
-<?php echo psFxrToolbar($fx, array_filter(['start_date' => $start_date, 'end_date' => $end_date])); ?>
+<?php if ($zBySession && $zSession !== null): ?>
+<div class="ps-card">
+    <div class="ps-card-header">
+        <h2 class="ps-card-title">Session #<?php echo (int)$zSession['id']; ?></h2>
+        <p class="ps-card-desc"><?php echo (string)$zSession['status'] === 'OPEN' ? 'Still open — figures so far.' : 'Closed.'; ?>
+            <a href="cash_session_view.php?id=<?php echo (int)$zSession['id']; ?>">Session details</a></p>
+    </div>
+    <div class="ps-card-content">
+        <dl class="ps-zsession-head">
+            <div><dt>Cashier</dt><dd><?php echo $h($zSession['cashier_email']); ?></dd></div>
+            <div><dt>Till</dt><dd><?php echo $h($zSession['register_name'] ?: '—'); ?></dd></div>
+            <div><dt>Opened</dt><dd><?php echo $h(substr((string)$zSession['opened_at'], 0, 16)); ?></dd></div>
+            <div><dt>Closed</dt><dd><?php echo $zSession['closed_at'] ? $h(substr((string)$zSession['closed_at'], 0, 16)) . ($zSession['closed_by'] ? ' · ' . $h($zSession['closed_by']) : '') : 'Still open'; ?></dd></div>
+            <div><dt>Opening float</dt><dd><?php echo $h(psFxFormat($conn, (string)$zSession['opening_float'], $zBaseCur)); ?></dd></div>
+        </dl>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php echo $zBySession ? '' : psFxrToolbar($fx, array_filter(['start_date' => $start_date, 'end_date' => $end_date])); ?>
 <div class="ps-kpi-grid" aria-label="Totals">
     <div class="ps-kpi">
         <div class="ps-kpi-label">Total sales<?php echo $fx['view'] === PS_FXR_BREAKDOWN ? ' (by currency)' : ' (in ' . $h($zBaseCur) . ')'; ?></div>
         <div class="ps-kpi-value"><?php echo psFxrAmount($conn, $fx, $zTotalMix); ?></div>
-        <?php if ($start_date && $end_date): ?>
+        <?php if ($zBySession): ?>
+            <div class="ps-kpi-sub"><?php echo $zSession !== null ? 'Session #' . (int)$zSession['id'] : 'Choose a session'; ?></div>
+        <?php elseif ($start_date && $end_date): ?>
             <div class="ps-kpi-sub"><?php echo $h($start_date); ?> → <?php echo $h($end_date); ?></div>
         <?php else: ?>
             <div class="ps-kpi-sub">Today</div>
@@ -121,14 +207,14 @@ $branchLabel = trim((string)($_SESSION['selected_branch'] ?? $_SESSION['branch']
     <div class="ps-kpi">
         <div class="ps-kpi-label">Cashiers</div>
         <div class="ps-kpi-value"><?php echo (int)count($sales_data); ?></div>
-        <div class="ps-kpi-sub">With sales in range</div>
+        <div class="ps-kpi-sub"><?php echo $zBySession ? 'With sales in this session' : 'With sales in range'; ?></div>
     </div>
 </div>
 
 <div class="ps-card">
     <div class="ps-card-header">
         <h2 class="ps-card-title">Sales by cashier</h2>
-        <p class="ps-card-desc">Click a cashier to open their detailed sales.</p>
+        <p class="ps-card-desc"><?php echo $zBySession ? 'Sales made in this session.' : 'Click a cashier to open their detailed sales.'; ?></p>
     </div>
     <div class="ps-card-content ps-card-flush">
         <div class="ps-table-wrap">
@@ -142,15 +228,19 @@ $branchLabel = trim((string)($_SESSION['selected_branch'] ?? $_SESSION['branch']
                 <tbody>
                 <?php if (empty($sales_data)): ?>
                     <tr>
-                        <td colspan="2" class="ps-muted">No sales records found for the selected date range.</td>
+                        <td colspan="2" class="ps-muted"><?php echo $zBySession ? ($zSession !== null ? 'No sales in this session.' : 'Choose a session above.') : 'No sales records found for the selected date range.'; ?></td>
                     </tr>
                 <?php else: ?>
                     <?php foreach ($sales_data as $data): ?>
                         <tr>
                             <td>
+                                <?php if ($zBySession): ?>
+                                    <?php echo $h($data['cashier']); ?>
+                                <?php else: ?>
                                 <a href="cashier_sales.php?cashier=<?php echo urlencode($data['cashier']); ?>&amp;start_date=<?php echo urlencode($start_date); ?>&amp;end_date=<?php echo urlencode($end_date); ?>">
                                     <?php echo $h($data['cashier']); ?>
                                 </a>
+                                <?php endif; ?>
                             </td>
                             <td class="num"><?php echo psFxrAmount($conn, $fx, $data['fx']); ?></td>
                         </tr>
@@ -161,6 +251,60 @@ $branchLabel = trim((string)($_SESSION['selected_branch'] ?? $_SESSION['branch']
         </div>
     </div>
 </div>
+
+<?php if ($zBySession && $zSession !== null): ?>
+<div class="ps-card">
+    <div class="ps-card-header">
+        <h2 class="ps-card-title">Sales by payment method</h2>
+        <p class="ps-card-desc">Net of change, in each sale's currency. A sale paid two ways counts under both.</p>
+    </div>
+    <div class="ps-card-content ps-card-flush">
+        <div class="ps-table-wrap">
+            <table class="ps-table">
+                <thead><tr><th>Method</th><th class="num">Sales</th><th class="num">Amount</th></tr></thead>
+                <tbody>
+                <?php if (empty($zMethods['ok']) || empty($zMethods['rows'])): ?>
+                    <tr><td colspan="3" class="ps-muted">No payments recorded in this session.</td></tr>
+                <?php else: foreach ($zMethods['rows'] as $m): ?>
+                    <tr>
+                        <td><?php echo $h(psPaymentMethodLabel((string)$m['method'])); ?></td>
+                        <td class="num"><?php echo (int)$m['txn_count']; ?></td>
+                        <td class="num"><?php echo psFxrAmount($conn, $fx, $m['fx_paid']); ?></td>
+                    </tr>
+                <?php endforeach; endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="ps-card">
+    <div class="ps-card-header">
+        <h2 class="ps-card-title">Cash in the drawer</h2>
+        <p class="ps-card-desc">The session's last cash count per drawer currency. <strong class="ps-short">Short</strong> = less cash than expected, <strong class="ps-over">over</strong> = more.</p>
+    </div>
+    <div class="ps-card-content ps-card-flush">
+        <div class="ps-table-wrap">
+            <table class="ps-table">
+                <thead><tr><th>Drawer</th><th class="num">Expected</th><th class="num">Counted</th><th class="num">Short</th><th class="num">Over</th><th>Counted at</th></tr></thead>
+                <tbody>
+                <?php if (!$zSessionCash): ?>
+                    <tr><td colspan="6" class="ps-muted"><?php echo (string)$zSession['status'] === 'OPEN' ? 'Not counted yet — the cash is counted when the till is closed.' : 'No cash count recorded for this session.'; ?></td></tr>
+                <?php else: foreach ($zSessionCash as $cc): ?>
+                    <tr>
+                        <td><?php echo $h($cc['currency']); ?></td>
+                        <td class="num"><?php echo $h(psFxFormat($conn, $cc['expected'], $cc['currency'])); ?></td>
+                        <td class="num"><?php echo $h(psFxFormat($conn, $cc['counted'], $cc['currency'])); ?></td>
+                        <?php echo psCashShortOverCells($conn, $cc['variance'], $cc['currency']); ?>
+                        <td><?php echo $h(substr($cc['counted_at'], 0, 16)); ?><?php echo $cc['counted_by'] !== '' ? ' · ' . $h($cc['counted_by']) : ''; ?></td>
+                    </tr>
+                <?php endforeach; endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
 
 <?php echo psFxrSummary($conn, $fx, $zTotalMix); ?>
 <div class="ps-card ps-chart-card">

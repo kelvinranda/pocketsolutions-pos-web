@@ -48,6 +48,13 @@ function psSalesReportingWhere(mysqli $conn, array $filters, string $saleClass, 
         $types .= 's';
         $params[] = $cashier;
     }
+    // 2026-11-26: one till session (Z report by session). Optional; absent = no session filter.
+    $tillSessionId = (int)($filters['till_session_id'] ?? 0);
+    if ($tillSessionId > 0) {
+        $where .= ' AND r.till_session_id = ?';
+        $types .= 'i';
+        $params[] = $tillSessionId;
+    }
     $where .= psFxrCurFilterSql($conn, psSalesReportingFx($conn, $filters), 'r.currency');
     return [$where, $types, $params];
 }

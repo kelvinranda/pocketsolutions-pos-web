@@ -2298,6 +2298,264 @@ function psCashReportingRegisterOptions(mysqli $conn, array $f): array
     return $rows;
 }
 
+/* ---------------------------------------------------------------------------------------------------------------
+ * 2026-11-26: shortages made plain — sessions to pick from, short / over per cashier, and one session's cash counts.
+ * A session can be counted more than once (a recount makes a new FINAL count); only its LAST count per drawer
+ * currency is used, so a recount never doubles a shortage. Counts store no rate: amounts stay in their own currency.
+ * ------------------------------------------------------------------------------------------------------------- */
+
+/** Latest FINAL count per session and drawer currency (legacy counts without a currency are the base drawer). */
+function psCashReportingLatestCountsJoin(mysqli $conn): string
+{
+    $curCol = psFxHasColumn($conn, 'cash_reconciliations', 'currency') ? "COALESCE(currency, '')" : "''";
+    return "INNER JOIN (SELECT MAX(id) AS mid FROM cash_reconciliations WHERE lifecycle = 'FINAL'
+                        GROUP BY till_session_id, $curCol) lc ON lc.mid = cr.id";
+}
+
+/**
+ * Till sessions for a "Session" picker: newest first, within the branch scope and (when given) overlapping the dates.
+ *
+ * @param array<string,mixed> $f normalised filters (branch / all_branches / from_dt / to_dt / cashier / register_id)
+ * @return list<array{id:int,label:string,cashier:string,status:string,opened_at:string,closed_at:?string,register_name:string}>
+ */
+function psCashReportingSessionChoices(mysqli $conn, array $f, int $limit = 200): array
+{
+    $where = ['1=1'];
+    $types = '';
+    $params = [];
+    if (empty($f['all_branches'])) {
+        $where[] = 's.branch = ?';
+        $types .= 's';
+        $params[] = (string)($f['branch'] ?? '');
+    } else {
+        require_once __DIR__ . '/product_master.php';
+        $where[] = psCompanyBranchesInSql($conn, 's.branch');
+    }
+    if (!empty($f['to_dt'])) {
+        $where[] = 's.opened_at <= ?';
+        $types .= 's';
+        $params[] = (string)$f['to_dt'];
+    }
+    if (!empty($f['from_dt'])) {
+        $where[] = '(s.closed_at IS NULL OR s.closed_at >= ?)';
+        $types .= 's';
+        $params[] = (string)$f['from_dt'];
+    }
+    if (trim((string)($f['cashier'] ?? '')) !== '') {
+        $where[] = '(s.cashier_email = ? OR s.closed_by = ?)';
+        $types .= 'ss';
+        $params[] = trim((string)$f['cashier']);
+        $params[] = trim((string)$f['cashier']);
+    }
+    if ((int)($f['register_id'] ?? 0) > 0) {
+        $where[] = 's.register_id = ?';
+        $types .= 'i';
+        $params[] = (int)$f['register_id'];
+    }
+    $limit = max(1, min(500, $limit));
+    $stmt = mysqli_prepare($conn, 'SELECT s.id, s.branch, s.cashier_email, s.status, s.opened_at, s.closed_at, r.name AS register_name
+        FROM sessions s LEFT JOIN registers r ON r.id = s.register_id
+        WHERE ' . implode(' AND ', $where) . ' ORDER BY s.opened_at DESC, s.id DESC LIMIT ' . $limit);
+    if (!$stmt) {
+        return [];
+    }
+    if ($types !== '') {
+        mysqli_stmt_bind_param($stmt, $types, ...$params);
+    }
+    mysqli_stmt_execute($stmt);
+    $res = mysqli_stmt_get_result($stmt);
+    $out = [];
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $opened = substr((string)$r['opened_at'], 0, 16);
+        $closed = $r['closed_at'] !== null ? substr((string)$r['closed_at'], 0, 16) : null;
+        $out[] = [
+            'id' => (int)$r['id'],
+            'cashier' => (string)$r['cashier_email'],
+            'status' => (string)$r['status'],
+            'opened_at' => (string)$r['opened_at'],
+            'closed_at' => $r['closed_at'] !== null ? (string)$r['closed_at'] : null,
+            'register_name' => (string)($r['register_name'] ?? ''),
+            'branch' => (string)$r['branch'],
+            'label' => '#' . (int)$r['id'] . ' · ' . (string)$r['cashier_email']
+                . ((string)($r['register_name'] ?? '') !== '' ? ' · ' . $r['register_name'] : '')
+                . ' · ' . $opened . ' → ' . ($closed ?? 'still open'),
+        ];
+    }
+    mysqli_stmt_close($stmt);
+    return $out;
+}
+
+/**
+ * Short / over per cashier and drawer currency from each session's last count, plus totals per currency.
+ * Short = counted less than expected; over = counted more. Net = over − short (shown, not used to hide either).
+ *
+ * @param array<string,mixed> $f normalised filters
+ * @param bool $closedOnly true = closed sessions dated by their close (Till Closure Report); false = counts dated by count time
+ * @return array{ok:bool,rows:list<array>,totals:array<string,array>,base:string}
+ */
+function psCashReportingVarianceByCashier(mysqli $conn, array $f, bool $closedOnly = false): array
+{
+    $base = psFxBase($conn, psFxSessionCompany());
+    $empty = ['ok' => true, 'rows' => [], 'totals' => [], 'base' => $base];
+    if (!psEnsureCashReconciliationsSchema($conn)) {
+        return $empty;
+    }
+    $hasCur = psFxHasColumn($conn, 'cash_reconciliations', 'currency');
+    $curExpr = $hasCur ? "COALESCE(NULLIF(cr.currency, ''), '" . mysqli_real_escape_string($conn, $base) . "')" : "'" . mysqli_real_escape_string($conn, $base) . "'";
+    $where = ["cr.lifecycle = 'FINAL'"];
+    $types = '';
+    $params = [];
+    if (empty($f['all_branches'])) {
+        $where[] = 'cr.branch = ?';
+        $types .= 's';
+        $params[] = (string)($f['branch'] ?? '');
+    } else {
+        require_once __DIR__ . '/product_master.php';
+        $where[] = psCompanyBranchesInSql($conn, 'cr.branch');
+    }
+    $dateCol = $closedOnly ? 's.closed_at' : 'cr.reconciled_at';
+    if ($closedOnly) {
+        $where[] = "s.status = 'CLOSED'";
+    }
+    if (!empty($f['from_dt'])) {
+        $where[] = "$dateCol >= ?";
+        $types .= 's';
+        $params[] = (string)$f['from_dt'];
+    }
+    if (!empty($f['to_dt'])) {
+        $where[] = "$dateCol <= ?";
+        $types .= 's';
+        $params[] = (string)$f['to_dt'];
+    }
+    if (trim((string)($f['cashier'] ?? '')) !== '') {
+        $where[] = '(s.cashier_email = ? OR cr.reconciled_by = ?)';
+        $types .= 'ss';
+        $params[] = trim((string)$f['cashier']);
+        $params[] = trim((string)$f['cashier']);
+    }
+    if ((int)($f['till_session_id'] ?? 0) > 0) {
+        $where[] = 'cr.till_session_id = ?';
+        $types .= 'i';
+        $params[] = (int)$f['till_session_id'];
+    }
+    if ((int)($f['register_id'] ?? 0) > 0) {
+        $where[] = 's.register_id = ?';
+        $types .= 'i';
+        $params[] = (int)$f['register_id'];
+    }
+    if (!$closedOnly && ($f['session_status'] ?? '') !== '') {
+        $where[] = 's.status = ?';
+        $types .= 's';
+        $params[] = (string)$f['session_status'];
+    }
+    if (($f['status'] ?? '') !== '' && in_array($f['status'], psCashReconciliationStatuses(), true)) {
+        $where[] = 'cr.status = ?';
+        $types .= 's';
+        $params[] = (string)$f['status'];
+    }
+    $cur = (string)($f['fx']['cur'] ?? '');
+    if ($cur !== '') {
+        $where[] = "$curExpr = ?";
+        $types .= 's';
+        $params[] = $cur;
+    }
+    $sql = "SELECT COALESCE(NULLIF(s.cashier_email, ''), cr.reconciled_by) AS cashier, $curExpr AS cur,
+                   COUNT(*) AS counts, COUNT(DISTINCT cr.till_session_id) AS sessions,
+                   SUM(CASE WHEN cr.variance < 0 THEN 1 ELSE 0 END) AS short_n,
+                   SUM(CASE WHEN cr.variance > 0 THEN 1 ELSE 0 END) AS over_n,
+                   SUM(CASE WHEN cr.variance < 0 THEN -cr.variance ELSE 0 END) AS short_amt,
+                   SUM(CASE WHEN cr.variance > 0 THEN cr.variance ELSE 0 END) AS over_amt
+            FROM cash_reconciliations cr " . psCashReportingLatestCountsJoin($conn) . "
+            LEFT JOIN sessions s ON s.id = cr.till_session_id
+            WHERE " . implode(' AND ', $where) . "
+            GROUP BY cashier, cur
+            ORDER BY short_amt DESC, cashier ASC";
+    $stmt = mysqli_prepare($conn, $sql);
+    if (!$stmt) {
+        return ['ok' => false, 'rows' => [], 'totals' => [], 'base' => $base];
+    }
+    if ($types !== '') {
+        mysqli_stmt_bind_param($stmt, $types, ...$params);
+    }
+    mysqli_stmt_execute($stmt);
+    $res = mysqli_stmt_get_result($stmt);
+    $rows = [];
+    $totals = [];
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $c = (string)$r['cur'];
+        $short = number_format((float)$r['short_amt'], 2, '.', '');
+        $over = number_format((float)$r['over_amt'], 2, '.', '');
+        $rows[] = [
+            'cashier' => (string)$r['cashier'],
+            'currency' => $c,
+            'counts' => (int)$r['counts'],
+            'sessions' => (int)$r['sessions'],
+            'short_n' => (int)$r['short_n'],
+            'over_n' => (int)$r['over_n'],
+            'short' => $short,
+            'over' => $over,
+            'net' => psCashReportingMoneySub($over, $short),
+        ];
+        $t = $totals[$c] ?? ['counts' => 0, 'sessions' => 0, 'short_n' => 0, 'over_n' => 0, 'short' => '0.00', 'over' => '0.00'];
+        $t['counts'] += (int)$r['counts'];
+        $t['sessions'] += (int)$r['sessions'];
+        $t['short_n'] += (int)$r['short_n'];
+        $t['over_n'] += (int)$r['over_n'];
+        $t['short'] = psCashReportingMoneyAdd($t['short'], $short);
+        $t['over'] = psCashReportingMoneyAdd($t['over'], $over);
+        $totals[$c] = $t;
+    }
+    mysqli_stmt_close($stmt);
+    foreach ($totals as $c => $t) {
+        $totals[$c]['net'] = psCashReportingMoneySub($t['over'], $t['short']);
+    }
+    // Base currency first, then the others alphabetically.
+    uksort($totals, static fn($a, $b) => ($a === $base ? -1 : ($b === $base ? 1 : strcmp($a, $b))));
+    return ['ok' => true, 'rows' => $rows, 'totals' => $totals, 'base' => $base];
+}
+
+/**
+ * One session's cash: its last count per drawer currency (expected, counted, short, over). Empty when not counted yet.
+ *
+ * @return list<array{currency:string,expected:string,counted:string,variance:string,short:string,over:string,status:string,counted_at:string,counted_by:string}>
+ */
+function psCashReportingSessionCashCounts(mysqli $conn, int $tillSessionId): array
+{
+    if ($tillSessionId < 1 || !psEnsureCashReconciliationsSchema($conn)) {
+        return [];
+    }
+    $base = psFxBase($conn, psFxSessionCompany());
+    $sel = psFxHasColumn($conn, 'cash_reconciliations', 'currency') ? ', cr.currency' : '';
+    $stmt = mysqli_prepare($conn, "SELECT cr.expected_cash, cr.counted_cash, cr.variance, cr.status, cr.reconciled_at, cr.reconciled_by$sel
+        FROM cash_reconciliations cr " . psCashReportingLatestCountsJoin($conn) . "
+        WHERE cr.till_session_id = ? AND cr.lifecycle = 'FINAL'");
+    if (!$stmt) {
+        return [];
+    }
+    mysqli_stmt_bind_param($stmt, 'i', $tillSessionId);
+    mysqli_stmt_execute($stmt);
+    $res = mysqli_stmt_get_result($stmt);
+    $out = [];
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $v = (float)$r['variance'];
+        $c = psFxNormalizeCode($r['currency'] ?? '') ?: $base;
+        $out[] = [
+            'currency' => $c,
+            'expected' => number_format((float)$r['expected_cash'], 2, '.', ''),
+            'counted' => number_format((float)$r['counted_cash'], 2, '.', ''),
+            'variance' => number_format($v, 2, '.', ''),
+            'short' => number_format($v < 0 ? -$v : 0, 2, '.', ''),
+            'over' => number_format($v > 0 ? $v : 0, 2, '.', ''),
+            'status' => (string)$r['status'],
+            'counted_at' => (string)$r['reconciled_at'],
+            'counted_by' => (string)($r['reconciled_by'] ?? ''),
+        ];
+    }
+    mysqli_stmt_close($stmt);
+    usort($out, static fn($a, $b) => ($a['currency'] === $base ? -1 : ($b['currency'] === $base ? 1 : strcmp($a['currency'], $b['currency']))));
+    return $out;
+}
+
 /**
  * Stream CSV to browser (caller must not have output yet).
  *

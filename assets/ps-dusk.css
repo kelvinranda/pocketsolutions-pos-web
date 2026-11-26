@@ -1383,3 +1383,13 @@ html[data-theme] body.ps-pos .dine-btn.is-on {
 }
 html[data-theme] body.ps-pos .dine-btn:focus-visible { outline: 2px solid var(--ps-yellow); outline-offset: 2px; }
 html[data-theme] body.ps-pos .dine-btn:disabled { opacity: .6; cursor: default; }
+
+/* 2026-11-26: cash short / over — red for short, green for over, wherever cash counts are reported. */
+body.ps-app .ps-short { color: var(--ps-danger, #e5484d); font-weight: 600; }
+body.ps-app .ps-over { color: var(--ps-green, #2fce74); font-weight: 600; }
+body.ps-app .ps-shortage .ps-kpi-grid { margin-bottom: 14px; }
+body.ps-app .ps-zmode { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-bottom: 10px; }
+body.ps-app .ps-zmode label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+body.ps-app .ps-zsession-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 18px; margin: 0; }
+body.ps-app .ps-zsession-head dt { color: var(--ps-muted); font-size: 12px; }
+body.ps-app .ps-zsession-head dd { margin: 0 0 6px; font-weight: 600; }
