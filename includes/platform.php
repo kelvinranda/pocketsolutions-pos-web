@@ -551,6 +551,7 @@ if (!function_exists('psPlatformIsSuperAdminLevel')) {
             'UNIT_UPDATE' => 'Unit of measure changed',
             'UNIT_HIDE' => 'Unit of measure hidden',
             'UNIT_SHOW' => 'Unit of measure shown',
+            'SALES_CLEAR' => 'All sales cleared',
         ];
         return $map[strtoupper($code)] ?? ucwords(strtolower(str_replace('_', ' ', $code)));
     }

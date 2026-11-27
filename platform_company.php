@@ -7,6 +7,7 @@ require 'session_check.php';
 require 'pockets_config.php';
 require_once __DIR__ . '/includes/platform_page.php';
 require_once __DIR__ . '/includes/user_roles.php';
+require_once __DIR__ . '/includes/sale_clear.php';
 
 $conn = psPlatformPageBoot();
 $id = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
@@ -19,6 +20,8 @@ if (!$c) {
 $key = (string)$c['company_name'];
 $errors = [];
 $self = 'platform_company.php?id=' . $id;
+$clearStep2 = null; // 2026-11-27: sales older than 7 days need a second confirmation
+$clearOpen = isset($_GET['clear']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string)($_POST['action'] ?? '');
@@ -190,6 +193,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $errors[] = 'The branch could not be saved.';
         }
+    } elseif ($action === 'clear_sales') {
+        // 2026-11-27: wipe demo sales before go-live. Phrase, 7-day re-confirmation and ZIMRA checks are in psSaleClearRun.
+        $clearOpen = true;
+        $r = psSaleClearRun($conn, $key, [
+            'phrase' => (string)($_POST['phrase'] ?? ''),
+            'confirm_old' => (string)($_POST['confirm_old'] ?? ''),
+            'old_seen' => (int)($_POST['old_seen'] ?? -1),
+            'reason' => (string)($_POST['reason'] ?? ''),
+            'actor' => $actor,
+        ]);
+        if (!empty($r['ok'])) {
+            $parts = [];
+            foreach ($r['tables'] as $t) {
+                if ($t['rows'] > 0) {
+                    $parts[] = $t['label'] . ': ' . $t['rows'];
+                }
+            }
+            psPlatformFlash('ok', 'Cleared ' . $r['sales'] . ' sale(s) and ' . $r['refunds'] . ' refund request(s). ' . implode(' · ', $parts) . '.'
+                . ($r['fiscalised'] > 0 ? ' ZIMRA still has the ' . $r['fiscalised'] . ' fiscalised receipt(s) it was sent.' : ''));
+            header('Location: ' . $self . '&clear=1#clear-sales');
+            exit;
+        }
+        if (!empty($r['need_old_confirm'])) {
+            $clearStep2 = $r;
+        } else {
+            $errors[] = 'Clear sales: ' . $r['error'];
+        }
     } elseif ($action === 'add_admin') {
         $branches = psPlatformCompanyBranches($conn, $key);
         $branch = trim((string)($_POST['branch'] ?? ''));
@@ -237,6 +267,7 @@ $res = mysqli_stmt_get_result($stmt);
 $byLevel = $res ? mysqli_fetch_all($res, MYSQLI_ASSOC) : [];
 mysqli_stmt_close($stmt);
 
+$clearPreview = $clearOpen ? psSaleClearPreview($conn, $key) : null;
 $active = strtoupper((string)$c['status']) === 'ACTIVE';
 $managed = (int)$c['provider_managed'] === 1;
 $acting = psPlatformActing();
@@ -474,6 +505,82 @@ $minLen = PS_PASSWORD_MIN_LENGTH;
                             <div class="pf-actions"><button class="ps-btn ps-btn-default" type="submit">Reactivate company</button></div>
                         <?php endif; ?>
                     </form>
+                </div>
+            </div>
+
+            <div class="ps-card" id="clear-sales">
+                <div class="ps-card-header"><h2 class="ps-card-title">Clear all sales</h2></div>
+                <div class="ps-card-content pf-stack">
+                    <p class="pf-text ps-muted">For demo sales made while installing, before the company goes live. Deletes every sale of this company's
+                        branches with its payments, refunds, receipts, stock, cash, customer account and loyalty entries. Stock goes back to what it was
+                        before the sales. Till sessions, floats and cash in / out stay. This cannot be undone.</p>
+                    <?php if ($clearPreview === null): ?>
+                        <div class="pf-actions"><a class="ps-btn ps-btn-outline" href="<?php echo $h($self . '&clear=1#clear-sales'); ?>">Check this company's sales</a></div>
+                    <?php elseif (empty($clearPreview['ok'])): ?>
+                        <div class="ps-alert ps-alert-destructive" role="alert"><?php echo $h($clearPreview['error']); ?></div>
+                    <?php else: $cf = $clearPreview['facts']; $fiscal = (int)$cf['fiscal_web'] + (int)$cf['fiscal_till']; ?>
+                        <?php if ((int)$cf['sales'] < 1 && (int)$clearPreview['refunds'] < 1): ?>
+                            <p class="pf-text"><span class="ps-badge ps-badge-success">No sales</span> This company has no sales to clear.</p>
+                        <?php else: ?>
+                            <p class="pf-text"><strong><?php echo (int)$cf['sales']; ?> sale(s)</strong> and <?php echo (int)$clearPreview['refunds']; ?> refund request(s)
+                                on <?php echo $h(implode(', ', array_map('psBranchLabel', $clearPreview['branches']))); ?>,
+                                from <?php echo $h(substr((string)$cf['oldest'], 0, 10)); ?> to <?php echo $h(substr((string)$cf['newest'], 0, 10)); ?>.</p>
+                            <?php if ((int)$cf['old_count'] > 0): ?>
+                                <div class="ps-alert ps-alert-warn" role="alert"><strong><?php echo (int)$cf['old_count']; ?> sale(s) are older than <?php echo PS_SALE_CLEAR_OLD_DAYS; ?> days</strong>
+                                    (oldest <?php echo $h(date('d M Y', strtotime((string)$cf['old_oldest']))); ?>). Demo sales are usually recent: check these are not real sales.
+                                    You will be asked to confirm again.</div>
+                            <?php endif; ?>
+                            <?php if ($fiscal > 0): ?>
+                                <div class="ps-alert ps-alert-warn" role="alert"><strong><?php echo $fiscal; ?> of these sales / refunds were fiscalised with ZIMRA</strong>
+                                    (<?php echo (int)$cf['fiscal_web']; ?> on the web, <?php echo (int)$cf['fiscal_till']; ?> on a desktop till). Clearing deletes only the local copy:
+                                    ZIMRA keeps every receipt it was sent, and the fiscal day totals and receipt numbers at ZIMRA do not change.</div>
+                            <?php endif; ?>
+                            <?php if ($cf['open_days']): ?>
+                                <div class="ps-alert ps-alert-destructive" role="alert"><strong>Close the ZIMRA fiscal day first.</strong>
+                                    <?php foreach ($cf['open_days'] as $d): ?><div>Fiscal day <?php echo (int)$d['day']; ?> on <?php echo $h(psBranchLabel($d['branch'])); ?> is <?php echo $h($d['status']); ?>.</div><?php endforeach; ?>
+                                    Its close is built from these receipts, so ZIMRA would refuse to close it after they are deleted.</div>
+                            <?php endif; ?>
+                            <?php if ((int)$cf['accounting_exported'] > 0): ?>
+                                <div class="ps-alert ps-alert-warn" role="alert"><?php echo (int)$cf['accounting_exported']; ?> of these sales were already exported to accounting. The export records stay; reverse them in the accounts.</div>
+                            <?php endif; ?>
+                            <?php if ($clearPreview['shared']): ?>
+                                <p class="pf-help"><?php echo count($clearPreview['shared']); ?> invoice number(s) are also used by another company; only this company's sale rows for them are deleted.</p>
+                            <?php endif; ?>
+                            <div class="ps-table-wrap"><table class="ps-table">
+                                <thead><tr><th>Will be cleared</th><th style="text-align:right">Rows</th></tr></thead>
+                                <tbody>
+                                <?php foreach ($clearPreview['tables'] as $t): if ((int)$t['rows'] < 1) { continue; } ?>
+                                    <tr><td><?php echo $h($t['label']); ?></td><td style="text-align:right"><?php echo (int)$t['rows']; ?></td></tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table></div>
+                            <p class="pf-help">Also clear the demo sales on each desktop till and phone (or reinstall them): their own copies are not changed from here.</p>
+
+                            <?php if ($clearStep2): ?>
+                                <form method="post" action="<?php echo $h($self); ?>" class="pf-form ps-alert ps-alert-destructive" role="alert">
+                                    <?php echo psCsrfField(); ?>
+                                    <input type="hidden" name="action" value="clear_sales"><input type="hidden" name="id" value="<?php echo $id; ?>">
+                                    <input type="hidden" name="phrase" value="<?php echo $v('phrase'); ?>"><input type="hidden" name="reason" value="<?php echo $v('reason'); ?>">
+                                    <input type="hidden" name="confirm_old" value="1"><input type="hidden" name="old_seen" value="<?php echo (int)$clearStep2['old_count']; ?>">
+                                    <p class="pf-text"><strong>Are you sure?</strong> <?php echo (int)$clearStep2['old_count']; ?> sale(s) are older than <?php echo PS_SALE_CLEAR_OLD_DAYS; ?> days,
+                                        the oldest from <?php echo $h(date('d M Y', strtotime((string)$clearStep2['old_oldest']))); ?>. They and every other sale of this company will be deleted.</p>
+                                    <div class="pf-actions"><a class="ps-btn ps-btn-outline" href="<?php echo $h($self . '&clear=1#clear-sales'); ?>">Cancel</a>
+                                        <button class="ps-btn ps-btn-destructive" type="submit">Yes, I am sure: delete all sales</button></div>
+                                </form>
+                            <?php elseif (!$cf['open_days']): ?>
+                                <form method="post" action="<?php echo $h($self); ?>" class="pf-form" autocomplete="off"
+                                      onsubmit="return confirm('Delete all <?php echo (int)$cf['sales']; ?> sale(s) of this company? This cannot be undone.');">
+                                    <?php echo psCsrfField(); ?>
+                                    <input type="hidden" name="action" value="clear_sales"><input type="hidden" name="id" value="<?php echo $id; ?>">
+                                    <label class="pf-field"><span class="ps-label">Type <code><?php echo $h($clearPreview['phrase']); ?></code> to confirm</span>
+                                        <input class="ps-input" name="phrase" required autocomplete="off" spellcheck="false" data-phrase="<?php echo $h($clearPreview['phrase']); ?>"
+                                               oninput="this.form.querySelector('[data-clear-go]').disabled = this.value.replace(/\s+/g, ' ').trim().toUpperCase() !== this.dataset.phrase.toUpperCase();"></label>
+                                    <label class="pf-field"><span class="ps-label">Reason (optional)</span><input class="ps-input" name="reason" maxlength="400" placeholder="e.g. Demo sales from installation, going live 1 Dec" value="<?php echo $v('reason'); ?>"></label>
+                                    <div class="pf-actions"><button class="ps-btn ps-btn-destructive" type="submit" data-clear-go disabled>Clear all sales</button></div>
+                                </form>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>
