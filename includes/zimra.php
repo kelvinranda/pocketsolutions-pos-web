@@ -288,6 +288,13 @@ function psEnsureZimraModule(mysqli $conn): bool
         error_log('zimra: receipt_logo column failed: ' . mysqli_error($conn));
         return false;
     }
+    // 2026-11-27: default HS code for VAT-payer devices (FDMS RCPT047/RCPT048 are Red without it, and a day
+    // holding a Red receipt can never be closed by the device).
+    $col = mysqli_query($conn, "SHOW COLUMNS FROM zimra_devices LIKE 'default_hs_code'");
+    if ($col && mysqli_num_rows($col) === 0 && !mysqli_query($conn, 'ALTER TABLE zimra_devices ADD COLUMN default_hs_code VARCHAR(8) NULL')) {
+        error_log('zimra: default_hs_code column failed: ' . mysqli_error($conn));
+        return false;
+    }
     // Phase 18: one device per branch *per company* (branch names repeat across companies).
     $old = mysqli_query($conn, "SHOW INDEX FROM zimra_devices WHERE Key_name = 'uq_zimra_branch_env'");
     if ($old && mysqli_num_rows($old) > 0
@@ -875,6 +882,14 @@ function psZimraHttp(mysqli $conn, array $device, string $method, string $path, 
     }
     if ($status < 200 || $status >= 300) {
         $detail = (string)($decoded['detail'] ?? $decoded['title'] ?? '');
+        // ASP.NET ProblemDetails: field-level reasons are in "errors" ({field: [messages]}).
+        if (!empty($decoded['errors']) && is_array($decoded['errors'])) {
+            $parts = [];
+            foreach ($decoded['errors'] as $field => $msgs) {
+                $parts[] = (is_string($field) ? $field . ': ' : '') . implode(' ', array_map('strval', (array)$msgs));
+            }
+            $detail .= ($detail !== '' ? ' — ' : '') . implode('; ', $parts);
+        }
         return [
             'ok' => false,
             'status' => $status,
@@ -1360,6 +1375,30 @@ function psZimraDeviceSetLogo(mysqli $conn, int $id, ?string $tmpPath, string $a
     $data = 'data:' . $info['mime'] . ';base64,' . base64_encode((string)file_get_contents($tmpPath));
     psZimraQuery($conn, 'UPDATE zimra_devices SET receipt_logo = ? WHERE id = ?', 'si', [$data, $id]);
     psZimraAudit($conn, $id, 'LOGO_SET', $actor, ['mime' => $info['mime'], 'bytes' => $size, 'width' => $info[0], 'height' => $info[1]]);
+    return ['ok' => true];
+}
+
+/** VAT payer per the last GetConfig (FDMS then requires receiptLineHSCode on every line). */
+function psZimraDeviceIsVatPayer(array $device): bool
+{
+    return trim((string)($device['vat_number'] ?? '')) !== '';
+}
+
+/**
+ * Default HS code put on every receipt line of a VAT-payer device (8 digits: valid for 0 %, exempt and
+ * standard-rated lines, RCPT048). '' clears it.
+ */
+function psZimraDeviceSetHsCode(mysqli $conn, int $id, string $code, string $actor): array
+{
+    if (!psZimraDeviceGet($conn, $id)) {
+        return ['ok' => false, 'error' => 'Device not found.'];
+    }
+    $code = preg_replace('/\s+/', '', $code);
+    if ($code !== '' && !preg_match('/^\d{8}$/', $code)) {
+        return ['ok' => false, 'error' => 'The HS code must be 8 digits (ZIMRA National Harmonized System list).'];
+    }
+    psZimraQuery($conn, 'UPDATE zimra_devices SET default_hs_code = ? WHERE id = ?', 'si', [$code === '' ? null : $code, $id]);
+    psZimraAudit($conn, $id, 'HS_CODE_SET', $actor, ['default_hs_code' => $code]);
     return ['ok' => true];
 }
 

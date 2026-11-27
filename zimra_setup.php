@@ -122,6 +122,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $res = psZimraDeviceMoveBranch($conn, $selectedId, (string)($_POST['branch'] ?? ''), $actor);
                 $message = $res['ok'] ? 'Device moved to ' . trim((string)$_POST['branch']) . '.' : '';
                 break;
+            case 'hs_code':
+                $res = psZimraDeviceSetHsCode($conn, $selectedId, (string)($_POST['default_hs_code'] ?? ''), $actor);
+                $message = $res['ok'] ? 'Default HS code saved.' : '';
+                break;
             case 'logo_remove':
                 $res = psZimraDeviceSetLogo($conn, $selectedId, null, $actor);
                 $message = $res['ok'] ? 'Receipt logo removed.' : '';
@@ -340,6 +344,23 @@ $badge = static function (array $d): string {
                     </tbody>
                 </table></div>
                 <div class="zs-actions"><button class="ps-btn ps-btn-default" type="submit">Save tax mapping</button></div>
+            </form>
+            </section>
+            <section class="zs-section">
+            <h3>HS code</h3>
+            <p class="ps-muted">ZIMRA requires an 8-digit HS code (National Harmonized System) on every receipt line for a VAT-registered taxpayer.
+                Without it every receipt gets a Red error and the fiscal day cannot be closed.
+                <?php if (empty($device['vat_number'])): ?>This taxpayer is not VAT registered, so it is optional.<?php endif; ?></p>
+            <?php if (!empty($device['vat_number']) && empty($device['default_hs_code'])): ?>
+                <div class="ps-alert ps-alert-destructive">VAT payer with no HS code: sales on this branch cannot be fiscalised until it is set.</div>
+            <?php endif; ?>
+            <form method="post" class="zs-form">
+                <?php echo psCsrfField(); ?>
+                <input type="hidden" name="id" value="<?php echo (int)$device['id']; ?>">
+                <div class="ps-field"><label class="ps-label" for="default_hs_code">Default HS code (used on every line)</label>
+                    <input class="ps-input" id="default_hs_code" name="default_hs_code" inputmode="numeric" maxlength="8" pattern="\d{8}"
+                           value="<?php echo $h($device['default_hs_code'] ?? ''); ?>" placeholder="8 digits"></div>
+                <div class="zs-actions"><button class="ps-btn ps-btn-default" type="submit" name="action" value="hs_code">Save HS code</button></div>
             </form>
             </section>
             <section class="zs-section">

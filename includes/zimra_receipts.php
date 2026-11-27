@@ -66,7 +66,9 @@ function psZimraDayOpenLocal(mysqli $conn, array $device, string $actor): ?array
         $conn,
         "INSERT INTO zimra_fiscal_days (device_row_id, fiscal_day_no, status, open_state, opened_at, opened_by) VALUES (?,?, 'OPEN', 'PENDING', ?, ?)",
         'iiss',
-        [(int)$device['id'], $dayNo, date('Y-m-d H:i:s'), $actor]
+        // One second back: the first receipt is usually issued in the same second, and FDMS needs
+        // receiptDate > fiscalDayOpened (RCPT014).
+        [(int)$device['id'], $dayNo, date('Y-m-d H:i:s', time() - 1), $actor]
     );
     if (!is_array($res) || $res['insert_id'] < 1) {
         return null;
@@ -153,6 +155,30 @@ function psZimraDayClose(mysqli $conn, int $deviceRowId, string $actor, int $pol
         return ['ok' => false, 'error' => 'Some receipts could not be sent to ZIMRA: ' . $sent['error']];
     }
 
+    // Already closed at ZIMRA (e.g. closed manually in the FDMS portal)? Then only record it here.
+    $local = psZimraOne($conn, "SELECT * FROM zimra_fiscal_days WHERE device_row_id = ? AND status IN ('OPEN','CLOSE_FAILED') ORDER BY fiscal_day_no DESC LIMIT 1", 'i', [$deviceRowId]);
+    if ($local) {
+        $st = psZimraDeviceRefreshStatus($conn, $deviceRowId, $actor);
+        $s = $st['ok'] ? $st['status'] : [];
+        if (($s['fiscalDayStatus'] ?? '') === 'FiscalDayClosed' && (int)($s['lastFiscalDayNo'] ?? 0) >= (int)$local['fiscal_day_no']) {
+            psZimraQuery($conn, "UPDATE zimra_fiscal_days SET status = 'CLOSED', closed_at = NOW(), close_error = NULL, server_signature_json = ? WHERE id = ?",
+                'si', [json_encode($s['fiscalDayServerSignature'] ?? null), (int)$local['id']]);
+            psZimraAudit($conn, $deviceRowId, 'DAY_CLOSED', $actor, ['fiscal_day_no' => (int)$local['fiscal_day_no'],
+                'reconciliation' => $s['fiscalDayReconciliationMode'] ?? '', 'source' => 'GetStatus before CloseDay']);
+            return ['ok' => true, 'status' => 'CLOSED', 'error' => '', 'fiscal_day_no' => (int)$local['fiscal_day_no']];
+        }
+        // FDMS refuses CloseDay while the day holds a "Red" (or "Grey") receipt (spec 4.11 / 8.2.1). The device
+        // cannot fix a submitted receipt, so the day must be closed manually (Manual reconciliation) at ZIMRA.
+        $blocking = psZimraDayBlockingReceipts($conn, (int)$local['id']);
+        if ($blocking) {
+            $msg = 'ZIMRA will not close fiscal day ' . (int)$local['fiscal_day_no'] . ' because receipt(s) ' . implode(', ', $blocking)
+                . ' have Red validation errors. The day has to be closed manually in the ZIMRA FDMS portal (or by ZIMRA support); '
+                . 'then press Close fiscal day again to record it here.';
+            psZimraQuery($conn, "UPDATE zimra_fiscal_days SET status = 'CLOSE_FAILED', close_error = ? WHERE id = ?", 'si', [$msg, (int)$local['id']]);
+            return ['ok' => false, 'error' => $msg];
+        }
+    }
+
     mysqli_begin_transaction($conn);
     $device = psZimraDeviceGet($conn, $deviceRowId, true);
     $day = psZimraOne(
@@ -224,6 +250,23 @@ function psZimraDayClose(mysqli $conn, int $deviceRowId, string $actor, int $pol
         'error' => $result['close_error'] ?? '', 'fiscal_day_no' => (int)$day['fiscal_day_no']];
 }
 
+/** Receipt counters ("counter/day" labels) of a day's receipts with Red / Grey FDMS validation errors. */
+function psZimraDayBlockingReceipts(mysqli $conn, int $dayRowId): array
+{
+    $rows = psZimraQuery($conn, "SELECT receipt_counter, validation_errors_json FROM zimra_receipts
+        WHERE fiscal_day_row_id = ? AND status = 'SUBMITTED_WITH_ERRORS' ORDER BY receipt_counter", 'i', [$dayRowId]) ?? [];
+    $out = [];
+    foreach ($rows as $r) {
+        foreach ((array)json_decode((string)$r['validation_errors_json'], true) as $e) {
+            if (in_array(strtolower((string)($e['validationErrorColor'] ?? '')), ['red', 'grey'], true)) {
+                $out[] = '#' . (int)$r['receipt_counter'];
+                break;
+            }
+        }
+    }
+    return $out;
+}
+
 /** GetStatus for a CLOSE_PENDING day → CLOSED / CLOSE_FAILED. */
 function psZimraDayPollClose(mysqli $conn, int $deviceRowId, string $actor): array
 {
@@ -286,6 +329,20 @@ function psZimraIssue(mysqli $conn, int $deviceRowId, array $spec, string $actor
         $device['last_fiscal_day_no'] = (int)$day['fiscal_day_no'];
     }
 
+    $lines = $spec['lines'];
+    if (psZimraDeviceIsVatPayer($device)) {
+        $hs = trim((string)($device['default_hs_code'] ?? ''));
+        foreach ($lines as &$l) {
+            $code = trim((string)($l['hsCode'] ?? '')) ?: $hs;
+            if (!preg_match('/^\d{8}$/', $code)) {
+                return ['ok' => false, 'error' => 'This branch is a VAT payer, so ZIMRA needs an 8-digit HS code on every receipt line. '
+                    . 'Ask an administrator to set the default HS code in ZIMRA Device Setup.'];
+            }
+            $l['hsCode'] = $code;
+        }
+        unset($l);
+    }
+
     $counter = (int)$day['last_receipt_counter'] + 1;
     $globalNo = (int)$device['last_receipt_global_no'] + 1;
     $date = psZimraNow();
@@ -298,7 +355,7 @@ function psZimraIssue(mysqli $conn, int $deviceRowId, array $spec, string $actor
         'invoiceNo' => $spec['invoiceNo'],
         'date' => $date,
         'previousReceiptHash' => $counter === 1 ? null : $day['last_receipt_hash'],
-        'lines' => $spec['lines'],
+        'lines' => $lines,
         'payments' => $spec['payments'],
         'printForm' => $device['print_form'],
         'notes' => $spec['notes'] ?? null,

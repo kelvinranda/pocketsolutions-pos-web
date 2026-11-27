@@ -282,6 +282,33 @@ ok(!empty($pr2['ok']) && $cn2 && $cn2['status'] === 'SUBMITTED', 'device off: re
 asUser($SUP, 'Supervisor', $BR, $company);
 ok(psZimraDayClose($conn, $devRow, $SUP, 0)['status'] === 'CLOSED', 'day 3 (credit note only) closed');
 
+// 2026-11-27 VAT payer: HS code required on every line (RCPT047/048 Red), Red day not sent to CloseDay,
+// a day closed manually at ZIMRA is recorded on the next Close, and the first receipt is after the opening (RCPT014).
+psZimraDeviceSetEnabled($conn, $devRow, true, 'regression');
+psZimraQuery($conn, "UPDATE zimra_devices SET vat_number = '123456789', default_hs_code = NULL WHERE id = ?", 'i', [$devRow]);
+asUser($TILL, 'Till', $BR, $company);
+$s7 = sell($conn, [['product_id' => $products[0]['product_id'], 'quantity' => '1', 'price' => $products[0]['price']]]);
+ok(empty($s7['success']) && strpos((string)($s7['error'] ?? ''), 'HS code') !== false, 'VAT payer without HS code: sale refused (' . ($s7['error'] ?? '') . ')');
+ok(!psZimraDeviceSetHsCode($conn, $devRow, '1234', 'regression')['ok'], 'HS code must be 8 digits');
+ok(psZimraDeviceSetHsCode($conn, $devRow, '21069090', 'regression')['ok'], 'default HS code saved');
+$s8 = sell($conn, [['product_id' => $products[0]['product_id'], 'quantity' => '1', 'price' => $products[0]['price']]]);
+$r8 = psZimraReceiptForSale($conn, (string)($s8['invoice_number'] ?? ''), $BR);
+$r8Req = json_decode((string)($r8['request_json'] ?? '{}'), true);
+ok($r8 && ($r8Req['receiptLines'][0]['receiptLineHSCode'] ?? '') === '21069090', 'VAT payer receipt lines carry the HS code');
+$day4 = psZimraDayActive($conn, $devRow);
+ok($r8 && strtotime((string)$r8['receipt_date']) > strtotime((string)$day4['opened_at']), 'first receipt is after the day opening (RCPT014)');
+psZimraQuery($conn, 'UPDATE zimra_receipts SET status = ?, validation_errors_json = ? WHERE id = ?', 'ssi', ['SUBMITTED_WITH_ERRORS',
+    json_encode([['validationErrorCode' => 'RCPT047', 'validationErrorColor' => 'Red', 'validationErrorDescription' => 'Missing HS Code']]), (int)$r8['id']]);
+asUser($SUP, 'Supervisor', $BR, $company);
+$closeCalls = (int)psZimraOne($conn, "SELECT COUNT(*) n FROM zimra_api_log WHERE device_row_id = ? AND endpoint LIKE '%/CloseDay'", 'i', [$devRow])['n'];
+$cl4 = psZimraDayClose($conn, $devRow, $SUP, 0);
+$closeCalls2 = (int)psZimraOne($conn, "SELECT COUNT(*) n FROM zimra_api_log WHERE device_row_id = ? AND endpoint LIKE '%/CloseDay'", 'i', [$devRow])['n'];
+ok(!$cl4['ok'] && strpos($cl4['error'], 'closed manually') !== false && $closeCalls2 === $closeCalls, 'Red receipt: CloseDay not sent, manual close explained');
+$FDMS['status'] = 'FiscalDayClosed'; // closed manually in the FDMS portal
+$cl5 = psZimraDayClose($conn, $devRow, $SUP, 0);
+ok($cl5['ok'] && $cl5['status'] === 'CLOSED' && psZimraDayActive($conn, $devRow) === null, 'day closed at ZIMRA is recorded locally on Close');
+psZimraQuery($conn, 'UPDATE zimra_devices SET vat_number = NULL, default_hs_code = NULL WHERE id = ?', 'i', [$devRow]);
+
 // Branch without a device is not affected
 $other = psZimraDeviceForBranch($conn, 'Westlea sports bar');
 ok($other === null, 'other branches have no device → sales there are not fiscalised');

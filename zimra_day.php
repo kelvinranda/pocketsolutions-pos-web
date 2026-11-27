@@ -154,7 +154,11 @@ $form = static function (int $id, string $action, string $label, string $class =
         <?php echo $form((int)$device['id'], 'send', 'Send waiting receipts now'); ?>
     </div>
     <?php if ($day && $day['status'] === 'CLOSE_FAILED'): ?>
-        <div class="ps-alert ps-alert-destructive">ZIMRA rejected the close (<?php echo $h($day['close_error'] ?? ''); ?>). Try closing again; if it fails again, contact support with this fiscal day number.</div>
+        <?php if (strpos((string)($day['close_error'] ?? ''), 'closed manually') !== false): ?>
+            <div class="ps-alert ps-alert-destructive"><?php echo $h($day['close_error']); ?></div>
+        <?php else: ?>
+            <div class="ps-alert ps-alert-destructive">ZIMRA rejected the close (<?php echo $h($day['close_error'] ?? ''); ?>). Try closing again; if it fails again, contact support with this fiscal day number.</div>
+        <?php endif; ?>
     <?php endif; ?>
     <?php if ($day && !empty($day['open_error']) && $day['open_state'] !== 'CONFIRMED'): ?>
         <div class="ps-alert ps-alert-warn">ZIMRA has not confirmed this fiscal day yet: <?php echo $h($day['open_error']); ?></div>
