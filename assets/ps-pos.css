@@ -223,6 +223,11 @@ select.field { min-height: 42px; }
 @media (max-height: 680px) {
     .pay-quick { display: none !important; }
 }
+/* 2026-11-27: small till screens (e.g. 1024 wide): a narrower order pane leaves the menu room for 3 cards. */
+@media (min-width: 901px) and (max-width: 1199px) {
+    .order { flex: 0 0 330px; min-width: 330px; }
+    .cat { min-width: 120px; flex-basis: 120px; }
+}
 @media (max-width: 900px) {
     .order { display: none; }
     .order.mobile-open {
