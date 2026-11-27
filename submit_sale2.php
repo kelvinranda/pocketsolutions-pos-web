@@ -675,6 +675,7 @@ function psCompleteSale(mysqli $conn, array $post): array
     $receipt .= 'Branch  : ' . psBranchLabel($branch) . "\n"; // 2026-11-02 shared branch names
     $receipt .= 'Currency: ' . $saleCurrency . "\n";
     $receipt .= "--------------------------------\n";
+    $vatRates = []; // 2026-11-27: rates actually charged, for the one VAT line at the bottom
     foreach ($cartSale['lines'] as $item) {
         $receipt .= $item['product'] . "\n";
         if (!empty($item['sell_unit'])) {
@@ -687,17 +688,17 @@ function psCompleteSale(mysqli $conn, array $post): array
                 ' = ' .
                 $money($item['revenue']) . "\n";
         }
-        if (($item['tax_data_status'] ?? '') === PS_TAX_STATUS_COMPLETE) {
-            $receipt .= '  Tax ' . ($item['tax_code'] ?? '') . ' '
-                . ($item['tax_classification'] ?? '') . ' @ '
-                . ($item['tax_rate_percent'] ?? '') . '% = '
-                . $money($item['tax_amount'] ?? 0) . "\n";
+        // 2026-11-27 (owner, as a Pick n Pay receipt): no tax line under each item — VAT is shown once at the bottom.
+        if (($item['tax_data_status'] ?? '') === PS_TAX_STATUS_COMPLETE && abs((float)($item['tax_amount'] ?? 0)) >= 0.005) {
+            $vatRates[rtrim(rtrim(number_format((float)($item['tax_rate_percent'] ?? 0), 2, '.', ''), '0'), '.')] = true;
         }
     }
     $receipt .= "--------------------------------\n";
-    if (($cartSale['tax_data_status'] ?? '') === PS_TAX_STATUS_COMPLETE && $cartSale['tax_amount'] !== null) {
-        $receipt .= 'Taxable: ' . $money($cartSale['taxable_amount']) . "\n";
-        $receipt .= 'Tax    : ' . $money($cartSale['tax_amount']) . "\n";
+    // 2026-11-27 (owner): prices include VAT; one line shows the VAT in everything sold, only when some was charged.
+    if (($cartSale['tax_data_status'] ?? '') === PS_TAX_STATUS_COMPLETE && $cartSale['tax_amount'] !== null
+        && abs((float)$cartSale['tax_amount']) >= 0.005) {
+        $receipt .= 'VAT incl.' . (count($vatRates) === 1 ? ' (' . array_key_first($vatRates) . '%)' : '') . ': '
+            . $money($cartSale['tax_amount']) . "\n";
     }
     if ($redeem['points'] > 0) {
         $receipt .= 'Points used: ' . $redeem['points'] . ' (-' . $money(psFxCentsToMoney((int)$redeem['discount_cents'])) . ")\n";

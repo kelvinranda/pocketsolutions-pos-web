@@ -220,17 +220,18 @@ mysqli_close($conn);
                     </tr>
                 </thead>
                 <tbody>
-                <?php foreach ($details as $item):
+                <?php $vatRates = []; foreach ($details as $item):
                     $lineTaxStatus = strtoupper(trim((string)($item['tax_data_status'] ?? '')));
                     $taxNote = '';
                     if ($lineTaxStatus === PS_TAX_STATUS_COMPLETE) {
                         $hasCompleteTax = true;
                         $sumTax += is_numeric($item['tax_amount'] ?? null) ? (float)$item['tax_amount'] : 0;
                         $sumTaxable += is_numeric($item['taxable_amount'] ?? null) ? (float)$item['taxable_amount'] : 0;
-                        $code = trim((string)($item['tax_code'] ?? ''));
-                        $class = trim((string)($item['tax_classification'] ?? ''));
-                        $rate = isset($item['tax_rate_percent']) ? number_format((float)$item['tax_rate_percent'], 2) . '%' : '';
-                        $taxNote = $code . ' ' . $class . ($rate !== '' ? ' @ ' . $rate : '');
+                        // 2026-11-27 (owner, as a Pick n Pay receipt): no tax note under each item — VAT is shown once at
+                        // the bottom; remember the rates actually charged for that line.
+                        if (abs((float)($item['tax_amount'] ?? 0)) >= 0.005) {
+                            $vatRates[rtrim(rtrim(number_format((float)($item['tax_rate_percent'] ?? 0), 2, '.', ''), '0'), '.')] = true;
+                        }
                     } elseif ($lineTaxStatus === PS_TAX_STATUS_UNCONFIGURED) {
                         $taxNote = ''; // customer receipt: no tax wording when no VAT rate is set up
                     } elseif ($lineTaxStatus === PS_TAX_STATUS_LEGACY || $lineTaxStatus === '') {
@@ -258,8 +259,9 @@ mysqli_close($conn);
                     $storedTax = isset($receipt_info['tax_amount']) && is_numeric($receipt_info['tax_amount'])
                         ? (float)$receipt_info['tax_amount'] : $sumTax;
                     ?>
-                    <tr><td>Taxable</td><td class="num"><?php echo $esc($money($storedTaxable)); ?></td></tr>
-                    <tr><td>Tax</td><td class="num"><?php echo $esc($money($storedTax)); ?></td></tr>
+                    <?php if (abs((float)$storedTax) >= 0.005): // 2026-11-27 (owner): one VAT line (prices include VAT), only when charged ?>
+                    <tr><td>VAT incl.<?php echo count($vatRates) === 1 ? ' (' . $esc((string)array_key_first($vatRates)) . '%)' : ''; ?></td><td class="num"><?php echo $esc($money($storedTax)); ?></td></tr>
+                    <?php endif; ?>
                 <?php elseif ($headerTaxStatus === PS_TAX_STATUS_LEGACY || $headerTaxStatus === ''): ?>
                     <tr><td colspan="2" class="muted">Tax split not recorded (legacy)</td></tr>
                 <?php endif; ?>
