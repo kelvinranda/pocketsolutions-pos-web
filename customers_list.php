@@ -164,6 +164,8 @@ mysqli_close($conn);
             <div>
                 <a href="create_customer.php">Create customer</a>
                 &nbsp;|&nbsp;
+                <a href="import_customers.php">Import customers</a>
+                &nbsp;|&nbsp;
                 <a href="customer_audit_history.php">Customer audit</a>
             </div>
         </form>

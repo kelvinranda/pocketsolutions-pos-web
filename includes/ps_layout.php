@@ -271,6 +271,7 @@ if (!function_exists('ps_session')) {
             ['purchasing_reports.php', 'Purchasing Reports', 'chart', 'Purchasing'],
 
             ['customers_list.php', 'Customers', 'users', 'Customers & Accounts'],
+            ['import_customers.php', 'Import Customers', 'users', 'Customers & Accounts'], // 2026-11-28
             ['loyalty_settings.php', 'Loyalty Programme', 'grid', 'Customers & Accounts'],
             ['customer_accounts_list.php', 'Customer Accounts', 'receipt', 'Customers & Accounts'],
             ['customer_account_payments.php', 'Account Payments', 'receipt', 'Customers & Accounts'],

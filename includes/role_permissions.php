@@ -53,7 +53,7 @@ function psRolePermDefinitions(): array
             [0, 0, 1], ['tax_reports.php', 'refund_reconciliation.php', 'refund_recon_report.php', 'refund_recon_finding.php', 'purchasing_reports.php',
                 'expenses.php', 'new_expense.php', 'exchange_rates.php']],
         'customers' => ['Customers and accounts', 'Customers, credit accounts and limits, account payments and statements.',
-            [0, 1, 1], ['customer_accounts_list.php', 'customer_account_view.php', 'customers.php', 'customers_list.php', 'create_customer.php',
+            [0, 1, 1], ['customer_accounts_list.php', 'customer_account_view.php', 'customers.php', 'customers_list.php', 'create_customer.php', 'import_customers.php',
                 'customer_view.php', 'create_customer_account.php', 'create_customer_account_payment.php', 'customer_account_payments.php',
                 'customer_account_payment_view.php', 'customer_account_payment_allocate.php', 'customer_account_statement.php',
                 'customer_receivables_ageing.php', 'customer_credit_control.php', 'customer_collection_activity.php', 'customer_audit_history.php',

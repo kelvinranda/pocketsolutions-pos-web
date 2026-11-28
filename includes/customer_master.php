@@ -24,6 +24,7 @@ const PS_CUSTOMER_TYPE_INDIVIDUAL = 'INDIVIDUAL';
 const PS_CUSTOMER_TYPE_BUSINESS = 'BUSINESS';
 
 const PS_CUSTOMER_AUDIT_SOURCE_UI = 'UI';
+const PS_CUSTOMER_AUDIT_SOURCE_IMPORT = 'IMPORT'; // 2026-11-28: customers import (import_customers.php)
 const PS_CUSTOMER_AUDIT_ACTION_CREATE = 'CREATE';
 const PS_CUSTOMER_AUDIT_ACTION_UPDATE = 'UPDATE';
 const PS_CUSTOMER_AUDIT_ACTION_ACTIVATE = 'ACTIVATE';
@@ -1097,8 +1098,9 @@ function psCustomerList(mysqli $conn, string $search = '', string $statusFilter 
  *
  * @param array<string,mixed> $data
  * @return array{ok:bool,error?:string,id?:int,customer_code?:string}
+ * 2026-11-28: $source names where the change came from in customer_audit (UI, or IMPORT for the customers import).
  */
-function psCreateCustomer(mysqli $conn, array $data): array
+function psCreateCustomer(mysqli $conn, array $data, string $source = PS_CUSTOMER_AUDIT_SOURCE_UI): array
 {
     if (!psEnsureCustomerMasterSchema($conn) || !psEnsureCustomerAuditSchema($conn)) {
         return ['ok' => false, 'error' => 'The customer could not be saved.'];
@@ -1229,7 +1231,7 @@ function psCreateCustomer(mysqli $conn, array $data): array
         'customer_code' => $code,
         'action' => PS_CUSTOMER_AUDIT_ACTION_CREATE,
         'changed_by' => $changedBy,
-        'source' => PS_CUSTOMER_AUDIT_SOURCE_UI,
+        'source' => $source,
         'changed_at' => $now,
     ], $changes)) {
         psTxRollback($conn);
@@ -1249,7 +1251,7 @@ function psCreateCustomer(mysqli $conn, array $data): array
  * @param array<string,mixed> $data
  * @return array{ok:bool,error?:string,changed?:bool}
  */
-function psUpdateCustomer(mysqli $conn, int $id, array $data): array
+function psUpdateCustomer(mysqli $conn, int $id, array $data, string $source = PS_CUSTOMER_AUDIT_SOURCE_UI): array
 {
     if (!psEnsureCustomerMasterSchema($conn) || !psEnsureCustomerAuditSchema($conn)) {
         return ['ok' => false, 'error' => 'The customer could not be saved.'];
@@ -1369,7 +1371,7 @@ function psUpdateCustomer(mysqli $conn, int $id, array $data): array
         'customer_code' => $code,
         'action' => PS_CUSTOMER_AUDIT_ACTION_UPDATE,
         'changed_by' => $changedBy,
-        'source' => PS_CUSTOMER_AUDIT_SOURCE_UI,
+        'source' => $source,
         'changed_at' => $now,
     ], $changes)) {
         psTxRollback($conn);
