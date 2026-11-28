@@ -332,7 +332,7 @@ $reprintCell = static function (array $row) use ($conn, $pickingOn, $h): string 
                 <label for="sst_period">Period</label>
                 <select id="sst_period" name="period">
                     <?php foreach ($presets as $pk => $pl): ?>
-                        <option value="<?php echo $h($pk); ?>"<?php echo ($sst['period'] ?? 'this_month') === $pk ? ' selected' : ''; ?>
+                        <option value="<?php echo $h($pk); ?>"<?php echo ($sst['period'] ?? 'today') === $pk ? ' selected' : ''; ?>
                             <?php if (isset($presetDates[$pk])): ?> data-from="<?php echo $h($presetDates[$pk][0]); ?>" data-to="<?php echo $h($presetDates[$pk][1]); ?>"<?php endif; ?>><?php echo $h($pl); ?></option>
                     <?php endforeach; ?>
                 </select>

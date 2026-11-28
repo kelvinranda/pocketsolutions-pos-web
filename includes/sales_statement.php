@@ -111,7 +111,8 @@ function psSalesStatementFilters(mysqli $conn, array $raw): array
     psReportingEnsureTimezone();
     $preset = (string)($raw['period'] ?? '');
     if (!isset(psSalesStatementPresets()[$preset])) {
-        $preset = (trim((string)($raw['from_date'] ?? '')) !== '' || trim((string)($raw['to_date'] ?? '')) !== '') ? 'custom' : 'this_month';
+        // 2026-11-28 (owner): opens on Today — a whole month of receipts made the page slow to open on busy tills.
+        $preset = (trim((string)($raw['from_date'] ?? '')) !== '' || trim((string)($raw['to_date'] ?? '')) !== '') ? 'custom' : 'today';
     }
     if ($preset === 'custom') {
         $from = trim((string)($raw['from_date'] ?? ''));
