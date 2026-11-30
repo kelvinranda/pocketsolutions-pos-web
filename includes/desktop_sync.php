@@ -823,6 +823,7 @@ function psDtProcessEvent(mysqli $conn, array $till, array $ev): array
         'sale' => 'psDtPushSale',
         'cash_movement' => 'psDtPushCashMovement',
         'session_close' => 'psDtPushSessionClose',
+        'cash_count' => 'psDtPushCashCount', // 2026-11-30: a drawer count made during the session (till 1.2.5+)
         'refund' => 'psDtPushRefund',
         'receipt_reprint' => 'psDtPushReprint',
         'customer_save' => 'psDtPushCustomerSave',
@@ -1115,25 +1116,64 @@ function psDtPushSessionClose(mysqli $conn, array $till, array $ev, string $uuid
 }
 
 /**
+ * 2026-11-30: a drawer count made on a Windows till while the session is open (till 1.2.5+). Each count becomes its own
+ * FINAL reconciliation, as when counting on the web; a count sent twice is caught by the sync map (same client_uuid).
+ * Expected is the server's cash ledger for that drawer, like the close; a different figure on the till is reported.
+ */
+function psDtPushCashCount(mysqli $conn, array $till, array $ev, string $uuid, array &$issues): array
+{
+    $sessionId = psDtSessionId($conn, $till, $ev['session_uuid'] ?? '');
+    if ($sessionId === null) {
+        return ['status' => 'retry', 'error' => 'Waiting for its till session to sync.'];
+    }
+    $countedAt = psDtTime($ev['counted_at'] ?? '');
+    $counted = psDecimalCents(ltrim((string)($ev['counted_cash'] ?? ''), '-'));
+    $tillExpected = (string)($ev['expected_cash'] ?? '');
+    if ($countedAt === null || $counted === null) {
+        return ['status' => 'rejected', 'error' => 'Count time or counted cash is not valid.'];
+    }
+    $base = psFxBase($conn, (string)$till['company_name']);
+    $cur = psFxNormalizeCode($ev['currency'] ?? '') ?: $base;
+    $bal = $cur === $base ? psCashMovementBalance($conn, $sessionId) : psCashMovementBalance($conn, $sessionId, $cur);
+    if (empty($bal['ok'])) {
+        return ['status' => 'retry', 'error' => 'Cash balance could not be calculated.'];
+    }
+    $serverExpected = (string)$bal['balance'];
+    if ($tillExpected !== '' && psFxMoneyToCents($serverExpected) !== psFxMoneyToCents($tillExpected)) {
+        $issues[] = ['kind' => 'CASH_DIFF', 'detail' => 'Till session #' . $sessionId . ' drawer count: the till expected different ' . $cur . ' cash than the server ledger.',
+            'till_value' => $tillExpected . ' ' . $cur, 'server_value' => $serverExpected . ' ' . $cur, 'occurred_at' => $countedAt];
+    }
+    $by = trim((string)($ev['counted_by'] ?? ''));
+    $notes = trim((string)($ev['notes'] ?? ''));
+    if (!psDtRecordReconciliation($conn, $sessionId, (string)$till['branch'], $cur, $base, number_format((float)$serverExpected, 2, '.', ''),
+        psMoneyFromCents($counted), $countedAt, $by, 'Counted on Windows till ' . $till['till_code'] . '.' . ($notes !== '' ? ' ' . $notes : ''), false)) {
+        return ['status' => 'retry', 'error' => 'The drawer count could not be saved.'];
+    }
+    return ['status' => 'ok', 'server_ref' => (string)$sessionId];
+}
+
+/**
  * 2026-11-30: keep a Windows till's drawer count as a FINAL reconciliation (cash_reconciliations), like a count made on
- * the web. Once per session and currency: does nothing when that session already has a reconciliation in that currency
- * (a sync sent twice, a count already made on the web, or the backfill run again). Also used by cli_desktop_recon_backfill.php.
- * $expected / $counted are money strings ("12.50") in the drawer's own currency.
+ * the web. With $oncePerSession (the close and cli_desktop_recon_backfill.php): does nothing when that session already
+ * has a reconciliation in that currency — sent during the session (cash_count), a sync sent twice, a count made on the
+ * web, or the backfill run again. $expected / $counted are money strings ("12.50") in the drawer's own currency.
  */
 function psDtRecordReconciliation(mysqli $conn, int $sessionId, string $branch, string $currency, string $base, string $expected,
-    string $counted, string $at, string $by, string $notes): bool
+    string $counted, string $at, string $by, string $notes, bool $oncePerSession = true): bool
 {
     require_once __DIR__ . '/cash_reconciliation.php';
     $hasCur = psFxHasColumn($conn, 'cash_reconciliations', 'currency');
     $curWhere = !$hasCur ? '' : ($currency === $base
         ? " AND (currency IS NULL OR currency = '' OR currency = '" . mysqli_real_escape_string($conn, $base) . "')"
         : " AND currency = '" . mysqli_real_escape_string($conn, $currency) . "'");
-    $q = mysqli_query($conn, 'SELECT id FROM cash_reconciliations WHERE till_session_id = ' . $sessionId . $curWhere . ' LIMIT 1');
-    if ($q === false) {
-        return false;
-    }
-    if (mysqli_fetch_assoc($q)) {
-        return true; // already there
+    if ($oncePerSession) {
+        $q = mysqli_query($conn, 'SELECT id FROM cash_reconciliations WHERE till_session_id = ' . $sessionId . $curWhere . ' LIMIT 1');
+        if ($q === false) {
+            return false;
+        }
+        if (mysqli_fetch_assoc($q)) {
+            return true; // already there
+        }
     }
     $vs = psCashReconciliationComputeVarianceStatus($counted, $expected);
     $variance = (string)$vs['variance'];
