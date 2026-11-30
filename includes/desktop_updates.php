@@ -195,6 +195,7 @@ function psDuDelete(mysqli $conn, string $version): bool
     if (is_file($path)) {
         @unlink($path);
     }
+    @unlink($path . '.files.json'); // 2026-11-30: the cached file list
     $st = mysqli_prepare($conn, 'DELETE FROM desktop_releases WHERE version = ?');
     if (!$st) {
         return false;
@@ -203,6 +204,113 @@ function psDuDelete(mysqli $conn, string $version): bool
     $ok = mysqli_stmt_execute($st);
     mysqli_stmt_close($st);
     return $ok;
+}
+
+/**
+ * 2026-11-30: every file in a release zip with its size and SHA-256, so a till downloads only the files that changed
+ * (api/v1/update_files.php, then update_download.php?file=…). A single top folder in the zip is left out of the paths.
+ * Worked out once and cached beside the zip. Null = not possible (no zip support, unsafe or unreadable zip): the till
+ * then downloads the whole release as before.
+ *
+ * @return array{prefix:string,files:list<array{path:string,size:int,sha256:string}>}|null
+ */
+function psDuManifest(string $zipPath): ?array
+{
+    $cache = $zipPath . '.files.json';
+    if (is_file($cache) && filemtime($cache) >= filemtime($zipPath)) {
+        $m = json_decode((string)file_get_contents($cache), true);
+        if (is_array($m) && isset($m['prefix'], $m['files'])) {
+            return $m;
+        }
+    }
+    if (!class_exists('ZipArchive')) {
+        return null;
+    }
+    $zip = new ZipArchive();
+    if ($zip->open($zipPath) !== true) {
+        return null;
+    }
+    $names = [];
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $name = (string)$zip->getNameIndex($i);
+        if ($name === '' || substr($name, -1) === '/') {
+            continue;
+        }
+        if (strpos($name, '..') !== false || strpos($name, chr(92)) !== false || $name[0] === '/' || strpos($name, ':') !== false) {
+            $zip->close();
+            return null;
+        }
+        $names[] = $name;
+    }
+    $prefix = '';
+    if (!in_array('PocketsPOS.exe', $names, true)) {
+        foreach ($names as $name) {
+            if (substr($name, -15) === '/PocketsPOS.exe' && substr_count($name, '/') === 1) {
+                $prefix = substr($name, 0, -14);
+                break;
+            }
+        }
+    }
+    @set_time_limit(180);
+    $files = [];
+    foreach ($names as $name) {
+        if ($prefix !== '' && strpos($name, $prefix) !== 0) {
+            continue;
+        }
+        $in = $zip->getStream($name);
+        if (!$in) {
+            $zip->close();
+            return null;
+        }
+        $h = hash_init('sha256');
+        $size = hash_update_stream($h, $in);
+        fclose($in);
+        $files[] = ['path' => substr($name, strlen($prefix)), 'size' => $size, 'sha256' => hash_final($h)];
+    }
+    $zip->close();
+    if (!$files) {
+        return null;
+    }
+    $m = ['prefix' => $prefix, 'files' => $files];
+    @file_put_contents($cache, json_encode($m), LOCK_EX);
+    return $m;
+}
+
+/** Send one file of a release, gzip-compressed. The path must be one in the manifest. False = no such file. */
+function psDuSendFile(string $zipPath, string $file): bool
+{
+    $m = psDuManifest($zipPath);
+    if ($m === null || !in_array($file, array_column($m['files'], 'path'), true)) {
+        return false;
+    }
+    $zip = new ZipArchive();
+    if ($zip->open($zipPath) !== true) {
+        return false;
+    }
+    $in = $zip->getStream($m['prefix'] . $file);
+    if (!$in) {
+        $zip->close();
+        return false;
+    }
+    @set_time_limit(180);
+    header_remove('Content-Type');
+    header('Content-Type: application/gzip');
+    header('X-Content-Type-Options: nosniff');
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    $gz = deflate_init(ZLIB_ENCODING_GZIP, ['level' => 6]);
+    while (!feof($in)) {
+        $chunk = fread($in, 65536);
+        if ($chunk === false) {
+            break;
+        }
+        echo deflate_add($gz, $chunk, ZLIB_NO_FLUSH);
+    }
+    echo deflate_add($gz, '', ZLIB_FINISH);
+    fclose($in);
+    $zip->close();
+    return true;
 }
 
 /** Remember which version a till runs (shown on Desktop Tills). */
