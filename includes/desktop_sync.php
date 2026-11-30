@@ -1054,6 +1054,8 @@ function psDtPushSessionClose(mysqli $conn, array $till, array $ev, string $uuid
     }
     $variance = $counted - $serverExpected;
     $closedBy = trim((string)($ev['cashier_email'] ?? ''));
+    // 2026-11-30: each drawer count is also kept as a reconciliation (cash_reconciliations), like a count on the web.
+    $reconRows = [];
     // Multi-currency (2026-10-20): the till's counts of its other drawer currencies (the fields above are the base drawer).
     $otherText = [];
     foreach ((is_array($ev['currency_counts'] ?? null) ? $ev['currency_counts'] : []) as $cc) {
@@ -1070,6 +1072,9 @@ function psDtPushSessionClose(mysqli $conn, array $till, array $ev, string $uuid
                 'till_value' => $cTill . ' ' . $cur, 'server_value' => $cServer . ' ' . $cur, 'occurred_at' => $closedAt];
         }
         $cVar = $cServer !== '?' ? psFxCentsToMoney($cCounted - (int)psFxMoneyToCents($cServer)) : '?';
+        if ($cServer !== '?') {
+            $reconRows[] = ['currency' => $cur, 'expected' => $cServer, 'counted' => psMoneyFromCents($cCounted), 'notes' => trim((string)($cc['notes'] ?? ''))];
+        }
         $otherText[] = $cur . ': expected ' . $cServer . ', counted ' . psMoneyFromCents($cCounted) . ', variance ' . $cVar
             . ' (' . strtolower((string)($cc['status'] ?? '')) . (trim((string)($cc['notes'] ?? '')) !== '' ? ', ' . trim((string)$cc['notes']) : '') . ')';
     }
@@ -1094,7 +1099,68 @@ function psDtPushSessionClose(mysqli $conn, array $till, array $ev, string $uuid
     if (!$ok) {
         return ['status' => 'retry', 'error' => 'Till session could not be closed.'];
     }
+    // 2026-11-30: the drawer counts as reconciliations, so the Reconciliations report and the short / over figures
+    // include Windows tills (before, they were only on the session and in its notes).
+    $countedAt = psDtTime($recon['counted_at'] ?? '') ?? $closedAt;
+    $countedBy = trim((string)($recon['counted_by'] ?? '')) ?: $closedBy;
+    $base = psFxBase($conn, (string)$till['company_name']);
+    array_unshift($reconRows, ['currency' => $base, 'expected' => $exp, 'counted' => $act, 'notes' => trim((string)($ev['notes'] ?? ''))]);
+    foreach ($reconRows as $rr) {
+        if (!psDtRecordReconciliation($conn, $sessionId, (string)$till['branch'], $rr['currency'], $base, $rr['expected'], $rr['counted'],
+            $countedAt, $countedBy, 'Counted on Windows till ' . $till['till_code'] . ' at close.' . ($rr['notes'] !== '' ? ' ' . $rr['notes'] : ''))) {
+            return ['status' => 'retry', 'error' => 'The drawer count could not be saved.'];
+        }
+    }
     return ['status' => 'ok', 'server_ref' => (string)$sessionId, 'expected_cash' => $exp, 'variance' => $var];
+}
+
+/**
+ * 2026-11-30: keep a Windows till's drawer count as a FINAL reconciliation (cash_reconciliations), like a count made on
+ * the web. Once per session and currency: does nothing when that session already has a reconciliation in that currency
+ * (a sync sent twice, a count already made on the web, or the backfill run again). Also used by cli_desktop_recon_backfill.php.
+ * $expected / $counted are money strings ("12.50") in the drawer's own currency.
+ */
+function psDtRecordReconciliation(mysqli $conn, int $sessionId, string $branch, string $currency, string $base, string $expected,
+    string $counted, string $at, string $by, string $notes): bool
+{
+    require_once __DIR__ . '/cash_reconciliation.php';
+    $hasCur = psFxHasColumn($conn, 'cash_reconciliations', 'currency');
+    $curWhere = !$hasCur ? '' : ($currency === $base
+        ? " AND (currency IS NULL OR currency = '' OR currency = '" . mysqli_real_escape_string($conn, $base) . "')"
+        : " AND currency = '" . mysqli_real_escape_string($conn, $currency) . "'");
+    $q = mysqli_query($conn, 'SELECT id FROM cash_reconciliations WHERE till_session_id = ' . $sessionId . $curWhere . ' LIMIT 1');
+    if ($q === false) {
+        return false;
+    }
+    if (mysqli_fetch_assoc($q)) {
+        return true; // already there
+    }
+    $vs = psCashReconciliationComputeVarianceStatus($counted, $expected);
+    $variance = (string)$vs['variance'];
+    $status = (string)$vs['status'];
+    $lifecycle = PS_CASH_RECON_LIFECYCLE_FINAL;
+    $now = date('Y-m-d H:i:s');
+    $notes = substr($notes, 0, 2000);
+    $stmt = mysqli_prepare($conn, 'INSERT INTO cash_reconciliations
+         (till_session_id, branch, reconciled_at, expected_cash, counted_cash, variance, status, lifecycle, notes, reconciled_by, created_at'
+        . ($hasCur ? ', currency' : '') . ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?' . ($hasCur ? ', ?' : '') . ')');
+    if (!$stmt) {
+        return false;
+    }
+    if ($hasCur) {
+        mysqli_stmt_bind_param($stmt, 'isssssssssss', $sessionId, $branch, $at, $expected, $counted, $variance, $status, $lifecycle, $notes, $by, $now, $currency);
+    } else {
+        mysqli_stmt_bind_param($stmt, 'issssssssss', $sessionId, $branch, $at, $expected, $counted, $variance, $status, $lifecycle, $notes, $by, $now);
+    }
+    $ok = mysqli_stmt_execute($stmt);
+    $id = (int)mysqli_insert_id($conn);
+    mysqli_stmt_close($stmt);
+    if (!$ok) {
+        return false;
+    }
+    psCashReconciliationAuditInsert($conn, $id, $sessionId, $branch, PS_CASH_RECON_AUDIT_FINALISE, 'status', null, $status,
+        $by, $now, PS_CASH_RECON_AUDIT_SOURCE_SYSTEM);
+    return true;
 }
 
 /**
@@ -2193,6 +2259,12 @@ function psDtWarmSchemas(mysqli $conn): void
     psEnsureSaleIntegritySchema($conn);
     stockMovementEnsureSchema($conn);
     psEnsureCashMovementModule($conn);
+    // 2026-11-30: Windows-till drawer counts are kept as reconciliations (psDtRecordReconciliation) — tables and the
+    // currency column made here, before any event's transaction (DDL would commit it).
+    require_once __DIR__ . '/cash_reconciliation.php';
+    require_once __DIR__ . '/currency.php';
+    psEnsureCashReconciliationModule($conn);
+    psFxEnsureTransactionColumns($conn);
     if (function_exists('psEnsureSaleRefundModule')) {
         psEnsureSaleRefundModule($conn);
     }
