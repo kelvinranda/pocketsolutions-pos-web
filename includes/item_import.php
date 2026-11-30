@@ -100,6 +100,20 @@ function psImportReadRows(string $file): ?array
     }
 }
 
+/**
+ * 2026-11-30 (owner): prices from a spreadsheet are standardised to 2 decimal places (rounded half up) instead of the
+ * row being refused, e.g. 2.3456 → 2.35, 0.999 → 1.00. Anything that is not a plain non-negative number is returned
+ * unchanged, so psValidateProductMoney still reports it.
+ */
+function psImportStandardMoney($raw): string
+{
+    $v = str_replace(',', '', trim((string)($raw ?? '')));
+    if (preg_match('/^(\d+\.\d{3,}|\d+(\.\d+)?[eE]-?\d{1,2})$/', $v)) {
+        return number_format(round((float)$v, 2), 2, '.', '');
+    }
+    return (string)($raw ?? '');
+}
+
 function psImportHeaderColumns(array $rows): array
 {
     foreach ($rows as $row) {
@@ -243,7 +257,7 @@ function psImportProductsFromRows(array $rows): array
         }
         $rowLabel = $productId === '' ? 'This row' : $productId;
         if ($product['price_present'] === true) {
-            $priceCheck = psValidateProductMoney($product['price'], 'Selling price');
+            $priceCheck = psValidateProductMoney(psImportStandardMoney($product['price']), 'Selling price');
             if (!$priceCheck['ok']) {
                 $stats['validation_errors']++;
                 psImportEchoError((string)$priceCheck['error'] . ' ' . $rowLabel . ' was not changed.');
@@ -252,7 +266,7 @@ function psImportProductsFromRows(array $rows): array
             $product['price'] = $priceCheck['value'];
         }
         if ($product['cost_present'] === true) {
-            $costCheck = psValidateProductMoney($product['cost_price'], 'Cost price');
+            $costCheck = psValidateProductMoney(psImportStandardMoney($product['cost_price']), 'Cost price');
             if (!$costCheck['ok']) {
                 $stats['validation_errors']++;
                 psImportEchoError((string)$costCheck['error'] . ' ' . $rowLabel . ' was not changed.');
