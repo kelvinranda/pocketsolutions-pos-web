@@ -72,13 +72,18 @@ function psCashShortageSummaryHtml(mysqli $conn, array $vbc, string $scope): str
                         </div>
                     <?php endforeach; ?>
                 </div>
+                <?php // 2026-11-30 (owner): the table lists only who is short or over; balanced drawers are left out.
+                $off = array_values(array_filter($vbc['rows'], static fn (array $r): bool => (float)$r['short'] > 0 || (float)$r['over'] > 0)); ?>
+                <?php if (!$off): ?>
+                    <p class="ps-muted">No cashier is short or over in this selection: every count balanced.</p>
+                <?php else: ?>
                 <div class="ps-table-wrap">
                     <table class="ps-table">
                         <thead>
                             <tr><th>Cashier</th><th>Drawer</th><th class="num">Sessions</th><th class="num">Short</th><th class="num">Over</th><th class="num">Net</th><th class="num">Times short</th></tr>
                         </thead>
                         <tbody>
-                        <?php foreach ($vbc['rows'] as $r): ?>
+                        <?php foreach ($off as $r): ?>
                             <tr>
                                 <td><?php echo $h($r['cashier'] !== '' ? $r['cashier'] : '(unknown)'); ?></td>
                                 <td><?php echo $h($r['currency']); ?></td>
@@ -92,6 +97,7 @@ function psCashShortageSummaryHtml(mysqli $conn, array $vbc, string $scope): str
                         </tbody>
                     </table>
                 </div>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </section>
