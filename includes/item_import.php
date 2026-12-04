@@ -214,6 +214,21 @@ function psImportProductsFromRows(array $rows): array
         if ($unitLetter !== null) {
             $unitValue = trim(psImportCell($row, $unitLetter));
         }
+        // 2026-12-04: optional "Sold by amount" column (Yes / No): the cashier types the weight / volume / length (1.5 kg).
+        $measureSet = null;
+        $measureLetter = $columns['sold by amount'] ?? ($columns['sold by weight'] ?? ($columns['sell by measure'] ?? null));
+        if ($measureLetter !== null) {
+            $measureRaw = strtolower(trim(psImportCell($row, $measureLetter)));
+            if (in_array($measureRaw, ['yes', 'y', 'true', '1', 'x'], true)) {
+                $measureSet = 1;
+            } elseif (in_array($measureRaw, ['no', 'n', 'false', '0'], true)) {
+                $measureSet = 0;
+            } elseif ($measureRaw !== '') {
+                $stats['validation_errors']++;
+                psImportEchoError('Sold by amount must be Yes or No (not "' . $measureRaw . '"). ' . ($productId === '' ? 'This row' : $productId) . ' was not changed.');
+                continue;
+            }
+        }
         $barcodeValue = null;
         $barcodePresent = array_key_exists('barcode', $columns);
         if ($barcodePresent) {
@@ -233,6 +248,7 @@ function psImportProductsFromRows(array $rows): array
             'button_category' => $buttonCategoryValue,
             'pack_size' => $packSize,
             'unit' => $unitValue,
+            'measure' => $measureSet,
             'barcode_present' => $barcodePresent,
             'barcode' => $barcodeValue,
             'reorder_apply' => $reorderLetter !== null,
@@ -703,7 +719,21 @@ function psImportUpdateProduct(mysqli $conn, int $goodsId, array $product, strin
         $values[] = $barcodeParam;
     }
     $productId = (string)$product['product_id'];
-    if (!$sets) {
+    // 2026-12-04: "Sold by amount" (Yes / No). Only a weight, volume or length unit can be sold by amount.
+    $measureChange = false;
+    if (($product['measure'] ?? null) !== null) {
+        $measureOld = !empty($existing['sell_by_measure']) ? 1 : 0;
+        $measureChange = (int)$product['measure'] !== $measureOld;
+        if ((int)$product['measure'] === 1) {
+            $unitNow = ($product['unit'] ?? null) !== null ? (string)$product['unit'] : (string)($existing['unit_of_measure'] ?? '');
+            if (!psUnitIsMeasurable($conn, $unitNow)) {
+                psImportEchoError('Sold by amount needs a weight, volume or length unit such as kg, g, l or m'
+                    . ($unitNow !== '' ? ' (this item has "' . $unitNow . '")' : '') . '. ' . $productId . ' was not changed.');
+                return 'validation';
+            }
+        }
+    }
+    if (!$sets && !$measureChange) {
         return 'skipped';
     }
 
@@ -722,6 +752,9 @@ function psImportUpdateProduct(mysqli $conn, int $goodsId, array $product, strin
     // Import never changes status — keep before status for diff.
     $afterSnap['status'] = $beforeSnap['status'];
     $auditChanges = psProductAuditDiff($beforeSnap, $afterSnap);
+    if ($measureChange) {
+        $auditChanges[] = ['field_name' => 'sell_by_measure', 'old_value' => (string)(!empty($existing['sell_by_measure']) ? 1 : 0), 'new_value' => (string)(int)$product['measure']];
+    }
     if ($auditChanges === []) {
         return 'skipped';
     }
@@ -736,26 +769,41 @@ function psImportUpdateProduct(mysqli $conn, int $goodsId, array $product, strin
         return 'rejected';
     }
     $owns = !empty($tx['owns']);
-    $types .= 'iss';
-    $values[] = $goodsId;
-    $values[] = $productId;
-    $values[] = $branch;
-    $sql = 'UPDATE goods SET ' . implode(', ', $sets) . ' WHERE id = ? AND product_id = ? AND branch = ?';
-    $stmt = mysqli_prepare($conn, $sql);
-    if (!$stmt) {
-        psProductAuditRollback($conn, $owns);
-        error_log('product import update failed');
-        psImportEchoError($productId . ' was not changed.');
-        return 'rejected';
-    }
-    if (!psImportBindAndExecute($stmt, $types, $values)) {
-        error_log('product import update failed');
+    if ($sets) {
+        $types .= 'iss';
+        $values[] = $goodsId;
+        $values[] = $productId;
+        $values[] = $branch;
+        $sql = 'UPDATE goods SET ' . implode(', ', $sets) . ' WHERE id = ? AND product_id = ? AND branch = ?';
+        $stmt = mysqli_prepare($conn, $sql);
+        if (!$stmt) {
+            psProductAuditRollback($conn, $owns);
+            error_log('product import update failed');
+            psImportEchoError($productId . ' was not changed.');
+            return 'rejected';
+        }
+        if (!psImportBindAndExecute($stmt, $types, $values)) {
+            error_log('product import update failed');
+            mysqli_stmt_close($stmt);
+            psProductAuditRollback($conn, $owns);
+            psImportEchoError($productId . ' was not changed.');
+            return 'rejected';
+        }
         mysqli_stmt_close($stmt);
-        psProductAuditRollback($conn, $owns);
-        psImportEchoError($productId . ' was not changed.');
-        return 'rejected';
     }
-    mysqli_stmt_close($stmt);
+    if ($measureChange) {
+        $mu = mysqli_prepare($conn, 'UPDATE goods SET sell_by_measure = ? WHERE id = ? AND branch = ?');
+        $measureNew = (int)$product['measure'];
+        $muOk = $mu && mysqli_stmt_bind_param($mu, 'iis', $measureNew, $goodsId, $branch) && mysqli_stmt_execute($mu);
+        if ($mu) {
+            mysqli_stmt_close($mu);
+        }
+        if (!$muOk) {
+            psProductAuditRollback($conn, $owns);
+            psImportEchoError($productId . ' was not changed.');
+            return 'rejected';
+        }
+    }
     $audited = psProductAuditRecordChanges($conn, [
         'product_id' => $productId,
         'goods_id' => $goodsId,
@@ -851,6 +899,16 @@ function psImportInsertProduct(mysqli $conn, array $product, string $branch): st
     if (($product['unit'] ?? null) !== null) {
         $columns[] = 'unit_of_measure';
         $values[] = (string)$product['unit'];
+    }
+    if (($product['measure'] ?? null) !== null && (int)$product['measure'] === 1) {
+        // 2026-12-04: sold by amount needs a weight, volume or length unit.
+        if (!psUnitIsMeasurable($conn, (string)($product['unit'] ?? ''))) {
+            psImportEchoError('Sold by amount needs a Unit that is a weight, volume or length, such as kg, g, l or m. '
+                . ($autoId ? 'This row' : $productId) . ' was not imported.');
+            return 'validation';
+        }
+        $columns[] = 'sell_by_measure';
+        $values[] = '1';
     }
     $reorderNull = false;
     // A blank reorder level on a NEW row is simply left out (column default NULL). Adding a literal
