@@ -726,9 +726,50 @@ function psSalesReportingRefundSummary(mysqli $conn, array $filters): array
         }
     }
 
+    // 2026-12-04: processed refunds by cashier (who processed it, else who asked for it) and by reason.
+    $breakdown = static function (string $keyExpr) use ($conn, $ctx, $curCol, $amt, $baseExpr, $where, $types, $params): array {
+        $sqlB = 'SELECT ' . $keyExpr . ' AS k0, ' . psFxrAggSelectSql($conn, $ctx, $curCol, $amt, $baseExpr, 'fxr.fx_rate') . '
+                FROM sale_refund_requests rr
+                LEFT JOIN online_sales_ref fxr ON fxr.invoice_number = rr.invoice_number
+                ' . $where . " AND UPPER(TRIM(rr.status)) = 'PROCESSED'
+                GROUP BY " . $keyExpr . ', ' . $curCol;
+        $gb = psFxrGrouped($conn, $ctx, $sqlB, $types, $params, 1);
+        if (empty($gb['ok'])) {
+            return [];
+        }
+        $out = [];
+        foreach ($gb['groups'] as $grp) {
+            $out[] = ['key' => (string)$grp['keys'][0], 'count' => (int)$grp['n'], 'amount' => psSalesReportingMixMoney($grp['mix']), 'fx' => $grp['mix']];
+        }
+        return $out;
+    };
+    $byCashier = [];
+    if (isset($cols['processor']) || isset($cols['requester'])) {
+        $parts = [];
+        foreach (['processor', 'requester'] as $c) {
+            if (isset($cols[$c])) {
+                $parts[] = "NULLIF(TRIM(rr.$c), '')";
+            }
+        }
+        $byCashier = $breakdown('COALESCE(' . implode(', ', $parts) . ", '(unknown)')");
+    }
+    $byReason = [];
+    if (isset($cols['reason'])) {
+        if (!function_exists('psRefundReasonLabel')) {
+            require_once __DIR__ . '/sale_refund.php';
+        }
+        $byReason = $breakdown("COALESCE(NULLIF(UPPER(TRIM(rr.reason)), ''), 'OTHER')");
+        foreach ($byReason as &$rb) {
+            $rb['key'] = psRefundReasonLabel($rb['key']);
+        }
+        unset($rb);
+    }
+
     return [
         'ok' => true,
         'by_status' => $byStatus,
+        'by_cashier' => $byCashier,
+        'by_reason' => $byReason,
         'processed' => $processed,
         'note' => 'Only PROCESSED refunds count as completed financial refund activity. REQUESTED/APPROVED/REJECTED are listed separately. Each refund is in its original sale\'s currency; consolidated amounts use the original sale\'s stored rate.',
     ];

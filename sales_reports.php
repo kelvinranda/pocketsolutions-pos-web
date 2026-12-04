@@ -386,6 +386,26 @@ $keepQuery = array_filter([
                 </tbody>
             </table>
             <?php echo psFxrSummary($conn, $fx, $result['processed']['fx'] ?? [], 'Processed refunds by currency'); ?>
+            <?php foreach ([['by_cashier', 'Processed refunds by cashier', 'Cashier', 'The cashier who processed the refund (the one who asked for it when that is not recorded).'],
+                            ['by_reason', 'Processed refunds by reason', 'Reason', '']] as [$bk, $btitle, $bcol, $bhint]): ?>
+                <h3 style="margin:22px 0 6px"><?php echo $h($btitle); ?></h3>
+                <?php if ($bhint !== ''): ?><p class="hint"><?php echo $h($bhint); ?></p><?php endif; ?>
+                <table>
+                    <thead><tr><th><?php echo $h($bcol); ?></th><th>Refunds</th><th>Amount</th></tr></thead>
+                    <tbody>
+                    <?php foreach (($result[$bk] ?? []) as $row): ?>
+                        <tr>
+                            <td><?php echo $h($row['key']); ?></td>
+                            <td><?php echo (int)$row['count']; ?></td>
+                            <td class="num"><?php echo $m($row['fx']); ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    <?php if (empty($result[$bk])): ?>
+                        <tr><td colspan="3">No processed refunds for these filters.</td></tr>
+                    <?php endif; ?>
+                    </tbody>
+                </table>
+            <?php endforeach; ?>
         <?php else: ?>
             <table>
                 <thead><tr><th>Invoice</th><th>Date</th><th>Branch</th><th>Cashier</th><th>Status</th><th>Pay</th><th>Total</th></tr></thead>
