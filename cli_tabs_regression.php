@@ -318,5 +318,30 @@ if ($curs && psCompanySplitCurrency($conn, $company)) {
 ";
 }
 
+// Change a quantity (meat weighed again): the old line is struck out with the reason, a new one at the ordered price.
+$tabQ = $U();
+psTabOpen($conn, $ctx, ['uuid' => $tabQ, 'currency' => $base]);
+$lq = $U();
+psTabAddItems($conn, $ctx, $tabQ, $U(), [['uuid' => $lq, 'product_id' => $pA['product_id'], 'quantity' => '2']]);
+$unitQ = (int)$one("SELECT unit_cents FROM pos_tab_lines WHERE uuid = '$lq'")['unit_cents'];
+mysqli_query($conn, "UPDATE goods SET price = price + 1 WHERE product_id = '" . mysqli_real_escape_string($conn, (string)$pA['product_id']) . "' AND branch = '$BR'");
+$cq = psTabChangeQty($conn, $ctx, $tabQ, $U(), $lq, $U(), '1', 'weighed again');
+$ok(empty($cq['ok']) && !empty($cq['needs_approval']), 'a till user cannot change a quantity');
+$ok(empty(psTabChangeQty($conn, $sup, $tabQ, $U(), $lq, $U(), '1', '')['ok']), 'a reason is required');
+$ok(empty(psTabChangeQty($conn, $sup, $tabQ, $U(), $lq, $U(), '1.2.3', 'x y z')['ok']), 'a bad quantity is refused');
+$qa = $U();
+$nl = $U();
+$cq = psTabChangeQty($conn, $sup, $tabQ, $qa, $lq, $nl, '1', 'weighed again');
+$ok(!empty($cq['ok']) && $cq['new_line'] === $nl, 'supervisor changes 2 to 1 ' . ($cq['error'] ?? ''));
+$old = $one("SELECT status, void_reason FROM pos_tab_lines WHERE uuid = '$lq'");
+$new = $one("SELECT status, quantity, unit_cents, line_cents FROM pos_tab_lines WHERE uuid = '$nl'");
+$ok($old['status'] === 'VOIDED' && str_contains((string)$old['void_reason'], 'Changed to 1: weighed again'), 'old line struck out with the reason');
+$ok($new['status'] === 'ACTIVE' && (float)$new['quantity'] == 1.0 && (int)$new['unit_cents'] === $unitQ && (int)$new['line_cents'] === $unitQ, 'new line at the ordered price');
+$ok(!empty(psTabChangeQty($conn, $sup, $tabQ, $qa, $lq, $U(), '5', 'again')['duplicate'])
+    && (int)$one("SELECT COUNT(*) n FROM pos_tab_lines WHERE tab_id = (SELECT id FROM pos_tabs WHERE uuid = '$tabQ')")['n'] === 2, 'the same change sent again changes nothing');
+$ok(empty(psTabChangeQty($conn, $sup, $tabQ, $U(), $lq, $U(), '3', 'again')['ok']), 'a voided line cannot be changed');
+$cz = psTabChangeQty($conn, $sup, $tabQ, $U(), $nl, $U(), '0', 'sent back');
+$ok(!empty($cz['ok']) && $cz['new_line'] === null && psTabLoad($conn, $ctx, $tabQ)['totals']['items'] === 0, '0 removes the item');
+
 echo $fail === 0 ? "\nALL $n PASS\n" : "\n$fail of $n FAILED\n";
 exit($fail === 0 ? 0 : 1);

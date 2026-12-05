@@ -222,7 +222,9 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
         $('tbLines').innerHTML = Object.keys(rounds).length ? Object.keys(rounds).map((r) => '<h3 class="tb-h3">Round ' + esc(r) + '</h3><table class="ps-table"><tbody>'
             + rounds[r].map((l) => '<tr class="' + (l.status !== 'ACTIVE' ? 'tb-void' : '') + '"><td>' + esc(l.product) + (l.status !== 'ACTIVE' ? ' <small>(voided: ' + esc(l.void_reason || '') + ')</small>' : '') + (l.settled ? ' <small>(settled)</small>' : '')
                 + '<br><small class="ps-muted">' + esc(l.quantity) + (l.unit ? ' ' + esc(l.unit) : '') + ' × ' + esc(l.unit_text) + ' · ' + esc(l.added_by) + '</small></td><td class="num">' + esc(l.line_text) + '</td>'
-                + '<td class="num">' + (open && l.status === 'ACTIVE' && !l.settled && t.may.manage ? '<button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-void="' + esc(l.uuid) + '">Void</button>' : '') + '</td></tr>').join('')
+                + '<td class="num nowrap">' + (open && l.status === 'ACTIVE' && !l.settled && t.may.manage
+                    ? '<button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-qty="' + esc(l.uuid) + '" data-cur="' + esc(l.quantity) + '">Change qty</button> '
+                      + '<button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-void="' + esc(l.uuid) + '">Void</button>' : '') + '</td></tr>').join('')
             + '</tbody></table>').join('') : '<p class="ps-muted">No items yet — use “Add items”.</p>';
         const T = t.totals;
         $('tbTotals').innerHTML = '<dt>Subtotal</dt><dd>' + esc(T.gross_text) + '</dd>'
@@ -332,6 +334,13 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
         }
     });
     $('tbLines').addEventListener('click', async (e) => {
+        const q = e.target.closest('[data-qty]');
+        if (q) {
+            const v = await ask('Change quantity', 'The item is struck out and added again with the new quantity, at the price it was ordered at. 0 removes it.',
+                [{ name: 'quantity', label: 'New quantity', required: true, value: q.dataset.cur }, { name: 'reason', label: 'Reason', required: true }]);
+            if (v) act('qty', { line: q.dataset.qty, new_line: uid(), quantity: v.quantity, reason: v.reason }, 'qty:' + q.dataset.qty);
+            return;
+        }
         const b = e.target.closest('[data-void]');
         if (!b) return;
         const v = await ask('Void item', 'The item stays on the history, struck out.', [{ name: 'reason', label: 'Reason', required: true }]);

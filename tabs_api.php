@@ -118,6 +118,9 @@ switch ($a) {
     case 'void':
         $withTab(psTabVoidLine($conn, $ctx, $tab, $act, $p('line'), $p('reason')));
         // no break
+    case 'qty':
+        $withTab(psTabChangeQty($conn, $ctx, $tab, $act, $p('line'), $p('new_line') !== '' ? $p('new_line') : psTabUuid(), $p('quantity'), $p('reason')));
+        // no break
     case 'discount':
         $withTab(psTabSetDiscount($conn, $ctx, $tab, $act, $p('amount'), $p('reason')));
         // no break

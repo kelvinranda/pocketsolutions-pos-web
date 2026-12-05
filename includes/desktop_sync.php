@@ -730,6 +730,9 @@ function psDtPushTab(mysqli $conn, array $till, array $ev, string $uuid, string 
         case 'tab_void':
             $r = psTabVoidLine($conn, $ctx, $tab, $uuid, $s('line_uuid'), $s('reason'));
             break;
+        case 'tab_qty':
+            $r = psTabChangeQty($conn, $ctx, $tab, $uuid, $s('line_uuid'), $s('new_line_uuid'), $s('quantity'), $s('reason'));
+            break;
         case 'tab_discount':
             $r = psTabSetDiscount($conn, $ctx, $tab, $uuid, $s('amount'), $s('reason'));
             break;

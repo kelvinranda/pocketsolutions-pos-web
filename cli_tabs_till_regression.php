@@ -230,6 +230,21 @@ $ok($r['status'] === 'rejected', 'a line discount on an ordinary till sale is re
 $r = $push(['type' => 'tab_settle', 'client_uuid' => $U(), 'tab_uuid' => $tabD, 'sale_uuid' => $saleD, 'line_uuids' => [$d1, $d2], 'payment_uuids' => [$pd1, $pd2], 'total' => '5.00', 'tips' => '0', 'by' => 'tt_till@test.local']);
 $ok($r['status'] === 'ok' && $one("SELECT status FROM pos_tabs WHERE uuid = '$tabD'")['status'] === 'CLOSED', 'tab D settled');
 
+// A till changes a quantity (supervisor approval on the till): old line struck out, new at the till's price.
+$tabE = $U();
+$push(['type' => 'tab_open', 'client_uuid' => $tabE, 'tab_no' => $code . '-T0005', 'currency' => psFxBase($conn, $company), 'opened_at' => $now, 'by' => 'tt_till@test.local']);
+$e1 = $U();
+$push(['type' => 'tab_add', 'client_uuid' => $U(), 'tab_uuid' => $tabE, 'by' => 'tt_till@test.local', 'items' => [['uuid' => $e1, 'product_id' => $pid, 'quantity' => '2', 'unit_price' => '4.25']]]);
+$e2 = $U();
+$qe = $U();
+$qEv = ['type' => 'tab_qty', 'client_uuid' => $qe, 'tab_uuid' => $tabE, 'line_uuid' => $e1, 'new_line_uuid' => $e2, 'quantity' => '1', 'reason' => 'weighed again', 'by' => 'tt_admin@test.local'];
+$ok($push(['type' => 'tab_qty'] + ['by' => 'tt_till@test.local'] + $qEv)['status'] === 'rejected', 'a till user quantity change is refused on the server');
+$qEv['client_uuid'] = $U();
+$r = $push($qEv);
+$ok($r['status'] === 'ok', 'supervisor change from the till ' . ($r['error'] ?? ''));
+$ok($one("SELECT status FROM pos_tab_lines WHERE uuid = '$e1'")['status'] === 'VOIDED' && (int)$one("SELECT unit_cents FROM pos_tab_lines WHERE uuid = '$e2'")['unit_cents'] === 425, 'old line voided, new one at the till price 4.25');
+$ok($push($qEv)['status'] === 'duplicate', 'sent again = duplicate');
+
 // What the till downloads.
 $seed = psDtSeed($conn, $till);
 $ok(!empty($seed['tabs']['enabled']) && $seed['tabs']['holder'] === 'TILL:' . (int)$till['id'] && count($seed['tabs']['tables']) >= 2, 'seed: tabs on, holder, tables');

@@ -843,6 +843,82 @@ function psTabVoidLine(mysqli $conn, array $ctx, string $tabUuid, string $action
     return $res;
 }
 
+/**
+ * Change a line's quantity (e.g. meat weighed again: 1.2 kg → 0.8 kg). The old line is voided with the reason and a new
+ * line goes on at the price it was ordered at (same round), so the history shows both. "Manage tabs", like a void.
+ * $newLineUuid: the new line's own id (offline tills choose it). Quantity 0 = just void.
+ */
+function psTabChangeQty(mysqli $conn, array $ctx, string $tabUuid, string $actionUuid, string $lineUuid, string $newLineUuid, string $quantity, string $reason): array
+{
+    if (!psTabValidUuid($actionUuid) || !psTabValidUuid($newLineUuid)) {
+        return ['ok' => false, 'error' => 'The action id is not valid.'];
+    }
+    if ($seen = psTabSeen($conn, strtolower($actionUuid))) {
+        return $seen;
+    }
+    if (!psTabMay($ctx, 'tabs_manage', $conn)) {
+        return ['ok' => false, 'error' => 'Changing a quantity needs a supervisor.', 'needs_approval' => true];
+    }
+    $reason = trim($reason);
+    if (mb_strlen($reason) < 3) {
+        return ['ok' => false, 'error' => 'Enter the reason for changing the quantity.'];
+    }
+    $quantity = trim($quantity);
+    if (!preg_match('/^\d+(\.\d{1,3})?$/', $quantity)) {
+        return ['ok' => false, 'error' => 'Enter the new quantity, e.g. 0.8 (0 removes the item).'];
+    }
+    if (!mysqli_begin_transaction($conn)) {
+        return ['ok' => false, 'error' => 'The quantity could not be changed.'];
+    }
+    $tab = psTabLock($conn, $ctx, $tabUuid);
+    if ($tab === null) {
+        return psTabFail($conn, true, 'That tab was not found.');
+    }
+    if (!in_array($tab['status'], psTabOpenStatuses(), true)) {
+        return psTabFail($conn, true, 'Tab ' . $tab['tab_no'] . ' is ' . strtolower($tab['status']) . '.');
+    }
+    $line = psTabOne($conn, 'SELECT * FROM pos_tab_lines WHERE uuid = ? AND tab_id = ? FOR UPDATE', 'si', [strtolower($lineUuid), (int)$tab['id']]);
+    if ($line === null) {
+        return psTabFail($conn, true, 'That item was not found on the tab.');
+    }
+    if ($line['settlement_id'] !== null) {
+        return psTabFail($conn, true, 'That item was already settled. Refund it from the receipt instead.');
+    }
+    if ($line['status'] !== 'ACTIVE') {
+        return psTabFail($conn, true, 'That item was already voided.');
+    }
+    $from = (string)$line['quantity'];
+    $res = ['ok' => true, 'new_line' => null];
+    if ((float)$quantity > 0) {
+        $item = ['product_id' => (string)$line['product_id'], 'quantity' => $quantity] + ((int)$line['pack_id'] > 0 ? ['pack_id' => (int)$line['pack_id']] : []);
+        // The price it was ordered at, whatever the price is now.
+        $priced = psTabPriceLines($conn, $ctx + ['branch' => $tab['branch']], (string)$tab['currency'], [$item],
+            ['#0' => ['unit_cents' => (int)$line['unit_cents'], 'currency' => (string)$tab['currency'], 'max_milli' => PHP_INT_MAX]]);
+        if (empty($priced['ok'])) {
+            return psTabFail($conn, true, (string)$priced['error']);
+        }
+        $pl = $priced['lines'][0];
+        $lineCents = isset($pl['pre_cents']) ? (int)$pl['pre_cents'] : (int)psDecimalCents((string)$pl['revenue']);
+        $taxCents = isset($pl['tax_amount']) && $pl['tax_amount'] !== null ? (int)psDecimalCents((string)$pl['tax_amount']) : null;
+        if (!psTabExec($conn, 'INSERT INTO pos_tab_lines (uuid, tab_id, product_id, product, pack_id, sell_unit, quantity, unit_cents, line_cents, tax_cents, tax_code, round_no, added_by, added_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())', 'sississiiisis',
+            [strtolower($newLineUuid), (int)$tab['id'], (string)$line['product_id'], (string)$line['product'], (int)$line['pack_id'] > 0 ? (int)$line['pack_id'] : null,
+             (string)$line['sell_unit'], $quantity, (int)$line['unit_cents'], $lineCents, $taxCents, (string)($pl['tax_code'] ?? ''), (int)$line['round_no'], $ctx['user']])) {
+            return psTabFail($conn, true, 'The quantity could not be changed.');
+        }
+        $res['new_line'] = strtolower($newLineUuid);
+    }
+    $why = 'Changed to ' . $quantity . ': ' . $reason;
+    psTabExec($conn, "UPDATE pos_tab_lines SET status = 'VOIDED', void_reason = ?, voided_by = ?, voided_at = NOW() WHERE id = ?", 'ssi', [mb_substr($why, 0, 250), $ctx['user'], (int)$line['id']]);
+    psTabRefreshStatus($conn, (int)$tab['id']);
+    if (!psTabEvent($conn, $ctx, strtolower($actionUuid), (int)$tab['id'], 'CHANGE_QTY',
+            ['line' => $line['uuid'], 'new_line' => $res['new_line'], 'product' => $line['product'], 'from' => $from, 'to' => $quantity, 'line_cents' => (int)$line['line_cents']], $reason, $res)
+        || !mysqli_commit($conn)) {
+        return psTabFail($conn, true, 'The quantity could not be changed.');
+    }
+    return $res;
+}
+
 /** Set the tab discount (amount in the tab currency; "Manage tabs"; reason). Holder only. */
 function psTabSetDiscount(mysqli $conn, array $ctx, string $tabUuid, string $actionUuid, string $amount, string $reason): array
 {
