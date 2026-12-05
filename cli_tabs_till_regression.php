@@ -196,6 +196,40 @@ $ok((int)$one("SELECT COUNT(*) n FROM desktop_sync_issues WHERE till_id = " . (i
 $r = $push(['type' => 'tab_void', 'client_uuid' => $U(), 'tab_uuid' => $tabC, 'line_uuid' => $lb, 'reason' => 'x', 'by' => 'tt_till@test.local']);
 $ok($r['status'] === 'rejected', 'a till user\'s void is refused on the server too');
 
+// A till tab sale with a discount spread over its lines and two payments kept as taken (sale_amount).
+$tabD = $U();
+$push(['type' => 'tab_open', 'client_uuid' => $tabD, 'tab_no' => $code . '-T0004', 'currency' => psFxBase($conn, $company), 'opened_at' => $now, 'by' => 'tt_till@test.local']);
+$d1 = $U();
+$d2 = $U();
+$push(['type' => 'tab_add', 'client_uuid' => $U(), 'tab_uuid' => $tabD, 'by' => 'tt_till@test.local',
+    'items' => [['uuid' => $d1, 'product_id' => $pid, 'quantity' => '1', 'unit_price' => '3.00'], ['uuid' => $d2, 'product_id' => $pid, 'quantity' => '1', 'unit_price' => '3.00']]]);
+$ok($push(['type' => 'tab_discount', 'client_uuid' => $U(), 'tab_uuid' => $tabD, 'amount' => '1.00', 'reason' => 'regular', 'by' => 'tt_admin@test.local'])['status'] === 'ok', 'discount by an admin from the till');
+$pd1 = $U();
+$pd2 = $U();
+$push(['type' => 'tab_pay', 'client_uuid' => $pd1, 'tab_uuid' => $tabD, 'method' => 'CARD', 'currency' => psFxBase($conn, $company), 'amount' => '2.00', 'apply' => '2.00', 'tip' => '0', 'reference' => 'A', 'by' => 'tt_till@test.local']);
+$r = $push(['type' => 'tab_pay', 'client_uuid' => $pd2, 'tab_uuid' => $tabD, 'method' => 'ECOCASH', 'currency' => psFxBase($conn, $company), 'amount' => '3.00', 'apply' => '3.00', 'tip' => '0', 'reference' => 'B', 'by' => 'tt_till@test.local']);
+$ok($r['status'] === 'ok', 'card payments need no till session ' . ($r['error'] ?? ''));
+$saleD = $U();
+$r = $push(['type' => 'sale', 'client_uuid' => $saleD, 'session_uuid' => $sess, 'till_invoice_number' => $prefix . '-000903', 'tab_uuid' => $tabD,
+    'cashier_email' => 'tt_till@test.local', 'customer_name' => 'Cash Customer', 'sold_at' => $now, 'currency' => psFxBase($conn, $company), 'total' => '5.00', 'base_total' => '5.00',
+    'lines' => [['product_id' => $pid, 'product' => $prod['product'], 'quantity' => '1', 'unit_price' => '3.00', 'revenue' => '2.50', 'discount' => '0.50'],
+                ['product_id' => $pid, 'product' => $prod['product'], 'quantity' => '1', 'unit_price' => '3.00', 'revenue' => '2.50', 'discount' => '0.50']],
+    'payment' => ['method' => 'SPLIT', 'amount_paid' => '5.00', 'change' => '0.00', 'reference' => ''],
+    'payments' => [['method' => 'CARD', 'currency' => psFxBase($conn, $company), 'amount' => '2.00', 'sale_amount' => '2.00', 'reference' => 'A'],
+                   ['method' => 'ECOCASH', 'currency' => psFxBase($conn, $company), 'amount' => '3.00', 'sale_amount' => '3.00', 'reference' => 'B']],
+    'change_currency' => psFxBase($conn, $company), 'change_amount' => '0.00']);
+$ok($r['status'] === 'ok', 'discounted, two-payment tab sale accepted ' . ($r['error'] ?? ''));
+$invD = mysqli_real_escape_string($conn, (string)($r['invoice_number'] ?? ''));
+$ok((float)$one("SELECT COALESCE(SUM(discount_amount),0) d FROM online_sales WHERE invoice_number = '$invD'")['d'] == 1.0, 'line discounts stored (1.00)');
+$ok((int)$one("SELECT COUNT(*) n FROM sale_payments WHERE invoice_number = '$invD' AND is_change = 0")['n'] === 2, 'both payments on the sale');
+$r = $push(['type' => 'sale', 'client_uuid' => $U(), 'session_uuid' => $sess, 'till_invoice_number' => $prefix . '-000904',
+    'cashier_email' => 'tt_till@test.local', 'customer_name' => 'Cash Customer', 'sold_at' => $now, 'currency' => psFxBase($conn, $company), 'total' => '2.50', 'base_total' => '2.50',
+    'lines' => [['product_id' => $pid, 'product' => $prod['product'], 'quantity' => '1', 'unit_price' => '3.00', 'revenue' => '2.50', 'discount' => '0.50']],
+    'payment' => ['method' => 'CASH', 'amount_paid' => '2.50', 'change' => '0.00', 'reference' => '']]);
+$ok($r['status'] === 'rejected', 'a line discount on an ordinary till sale is refused');
+$r = $push(['type' => 'tab_settle', 'client_uuid' => $U(), 'tab_uuid' => $tabD, 'sale_uuid' => $saleD, 'line_uuids' => [$d1, $d2], 'payment_uuids' => [$pd1, $pd2], 'total' => '5.00', 'tips' => '0', 'by' => 'tt_till@test.local']);
+$ok($r['status'] === 'ok' && $one("SELECT status FROM pos_tabs WHERE uuid = '$tabD'")['status'] === 'CLOSED', 'tab D settled');
+
 // What the till downloads.
 $seed = psDtSeed($conn, $till);
 $ok(!empty($seed['tabs']['enabled']) && $seed['tabs']['holder'] === 'TILL:' . (int)$till['id'] && count($seed['tabs']['tables']) >= 2, 'seed: tabs on, holder, tables');

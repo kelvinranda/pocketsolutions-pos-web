@@ -704,7 +704,8 @@ function psDtPushTab(mysqli $conn, array $till, array $ev, string $uuid, string 
         return ['status' => 'rejected', 'error' => 'Tab action by ' . $by . ' who is not a user of this company.'];
     }
     $sessionId = 0;
-    if (in_array($type, ['tab_pay', 'tab_reverse'], true)) {
+    // Cash goes into a till session's drawer: wait for that session. A card payment may be taken with no till open.
+    if (in_array($type, ['tab_pay', 'tab_reverse'], true) && (trim((string)($ev['session_uuid'] ?? '')) !== '' || strtoupper((string)($ev['method'] ?? '')) === 'CASH')) {
         $sid = psDtSessionId($conn, $till, $ev['session_uuid'] ?? '');
         if ($sid === null) {
             return ['status' => 'retry', 'error' => 'Waiting for its till session to sync.'];
@@ -1398,6 +1399,14 @@ function psDtPushSale(mysqli $conn, array $till, array $ev, string $uuid, array 
         if ($pid === '' || strlen($pid) > 250 || !preg_match('/^\d+(\.\d{1,3})?$/', $qtyRaw) || $unit === null || $rev === null) {
             return ['status' => 'rejected', 'error' => 'Line ' . ($i + 1) . ' has an invalid product, quantity or price.'];
         }
+        // 2026-12-05: a restaurant tab's discount, spread over its sale's lines on the till (tab sales only).
+        $lineDisc = 0;
+        if (isset($l['discount']) && psDtValidUuid($ev['tab_uuid'] ?? null)) {
+            $lineDisc = psDecimalCents((string)$l['discount']);
+            if ($lineDisc === null || $lineDisc < 0) {
+                return ['status' => 'rejected', 'error' => 'Line ' . ($i + 1) . ' discount is not valid.'];
+            }
+        }
         $lineCents = psLineCents($unit, $qtyRaw);
         if ($lineCents === null) {
             return ['status' => 'rejected', 'error' => 'Line ' . ($i + 1) . ' quantity must be greater than zero.'];
@@ -1443,7 +1452,7 @@ function psDtPushSale(mysqli $conn, array $till, array $ev, string $uuid, array 
             $modes[] = strtoupper((string)($l['tax_pricing_mode'] ?? ''));
             $statuses[] = PS_TAX_STATUS_COMPLETE;
         } else {
-            if ($rev !== psFxRoundCentsToDecimals($lineCents, $fxDec)) {
+            if ($rev !== psFxRoundCentsToDecimals($lineCents, $fxDec) - $lineDisc) {
                 return ['status' => 'rejected', 'error' => 'Line ' . ($i + 1) . ' total does not equal price × quantity.'];
             }
             $statuses[] = PS_TAX_STATUS_UNCONFIGURED;
@@ -1461,7 +1470,7 @@ function psDtPushSale(mysqli $conn, array $till, array $ev, string $uuid, array 
             'tax_classification' => $complete ? strtoupper((string)($l['tax_classification'] ?? '')) : null,
             'tax_rate_percent' => $complete ? number_format((float)($l['tax_rate_percent'] ?? 0), 4, '.', '') : null,
             'tax_pricing_mode' => $complete ? strtoupper((string)($l['tax_pricing_mode'] ?? '')) : null,
-            'discount_amount' => '0.00',
+            'discount_amount' => psMoneyFromCents($lineDisc),
             'taxable_amount' => $complete ? (string)$l['taxable_amount'] : null,
             'tax_amount' => $complete ? (string)$l['tax_amount'] : null,
             'line_total_excl' => $complete ? (string)$l['line_total_excl'] : null,
@@ -1533,7 +1542,30 @@ function psDtPushSale(mysqli $conn, array $till, array $ev, string $uuid, array 
     // and the change currency; the server checks them with the same rules as the web till (psEvaluateTenders). The sale was
     // made, so a difference in the change (e.g. a rate changed after the till last synced) is reported, not refused.
     $tenderEval = null;
-    if (is_array($ev['payments'] ?? null) && $ev['payments']) {
+    if (psDtValidUuid($ev['tab_uuid'] ?? null) && is_array($ev['payments'] ?? null) && $ev['payments']) {
+        // 2026-12-05: a tab's final sale — its payments were taken (and converted) one by one as the tab ran, each with
+        // its value in the sale currency; they are kept exactly as taken (the web tab settle does the same).
+        $tabTenders = [];
+        $paidSale = 0;
+        foreach ($ev['payments'] as $i => $tp) {
+            $m = strtoupper(trim((string)($tp['method'] ?? '')));
+            $amt = psDecimalCents((string)($tp['amount'] ?? ''));
+            $sc = psDecimalCents((string)($tp['sale_amount'] ?? ''));
+            $cur = psFxNormalizeCode((string)($tp['currency'] ?? '')) ?: $saleCurrency;
+            if (!isset(psPaymentMethods()[$m]) || $m === 'CREDIT' || $amt === null || $amt <= 0 || $sc === null || $sc <= 0) {
+                return ['status' => 'rejected', 'error' => 'Tab payment ' . ($i + 1) . ' is not valid.'];
+            }
+            $tabTenders[] = ['method' => $m, 'method_label' => psPaymentMethodLabel($m), 'currency' => $cur, 'amount_cents' => $amt, 'sale_cents' => $sc,
+                'rate' => (string)($tp['rate'] ?? '1'), 'rate_ids' => substr((string)($tp['rate_ids'] ?? ''), 0, 60), 'reference' => substr(trim((string)($tp['reference'] ?? '')), 0, 120)];
+            $paidSale += $sc;
+        }
+        if ($paidSale !== $totalCents) {
+            return ['status' => 'rejected', 'error' => 'The tab payments (' . psMoneyFromCents($paidSale) . ') do not equal the sale total.'];
+        }
+        $tenderEval = ['ok' => true, 'is_credit' => false, 'is_split' => true, 'total_cents' => $totalCents, 'tenders' => $tabTenders, 'change' => null, 'paid_sale_cents' => $paidSale];
+        $payment = ['ok' => true, 'method' => 'SPLIT', 'method_label' => 'Split payment', 'amount_paid' => psMoneyFromCents($paidSale), 'change_amount' => '0.00',
+            'amount_cents' => $paidSale, 'change_cents' => 0, 'total_cents' => $totalCents, 'currency' => $saleCurrency, 'reference' => '', 'is_credit' => false];
+    } elseif (is_array($ev['payments'] ?? null) && $ev['payments']) {
         $tenderEval = psEvaluateTenders($conn, $company, $saleCurrency, $totalCents, psTendersFromRequest($ev, $saleCurrency),
             (string)($ev['change_currency'] ?? ''), $soldAt);
         if (empty($tenderEval['ok'])) {
