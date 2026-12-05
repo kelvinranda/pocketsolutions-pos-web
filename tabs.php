@@ -33,6 +33,8 @@ if (!in_array($base, $currencies, true)) {
 $splitCur = psCompanySplitCurrency($conn, $company);
 $methods = array_filter(psPaymentMethods(), static fn($k) => $k !== 'CREDIT', ARRAY_FILTER_USE_KEY);
 $h = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+$serviceMode = $on ? psTabsServiceMode($conn, $company) : 'retail';
+$isFloor = $serviceMode === 'restaurant';
 $cfg = [
     'csrf' => psCsrfToken(),
     'base' => $base,
@@ -44,20 +46,29 @@ $cfg = [
     'mayMove' => psTabMay($ctx, 'tabs_move', $conn),
     'me' => (string)$ctx['user'],
     'waiters' => psTabWaiters($conn, $company, (string)$ctx['branch'], (string)$ctx['user']),
+    'service_mode' => $serviceMode,
+    'is_floor' => $isFloor,
 ];
+$pageTitle = $isFloor ? 'Restaurant POS' : 'Tabs & Tables';
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tabs &amp; Tables</title>
+    <title><?php echo $h($pageTitle); ?></title>
 <?php ps_head(); ?>
 </head>
-<body class="ps-app">
-<?php ps_open('Tabs & Tables'); ?>
-    <h1>Tabs &amp; Tables</h1>
-    <p class="ps-page-lead">Branch: <?php echo $h($scope['branch']); ?>. Open a tab on a table (or a walk-in), add items over time, print the bill, take payments, then finalise.</p>
+<body class="ps-app<?php echo $isFloor ? ' tb-floor' : ''; ?>">
+<?php ps_open($pageTitle); ?>
+    <h1><?php echo $h($pageTitle); ?></h1>
+    <p class="ps-page-lead">Branch: <?php echo $h($scope['branch']); ?>.
+        <?php if ($isFloor): ?>
+            The floor is home — tap a table to seat guests or open a seated table. Walk-ins are listed below.
+        <?php else: ?>
+            Open a tab on a table (or a walk-in), add items over time, print the bill, take payments, then finalise.
+        <?php endif; ?>
+    </p>
 <?php if (!$on): ?>
     <div class="ps-alert">Tabs are turned off for this company. An admin turns them on under <a href="all_receipts.php">Receipts</a> → Receipt settings.</div>
 <?php else: ?>
@@ -71,7 +82,13 @@ $cfg = [
         <?php if ($cfg['mayMove']): ?><button class="ps-btn ps-btn-outline" type="button" id="tbTablesBtn">Set up tables</button><?php endif; ?>
     </div>
     <p class="pay-error" id="tbError" role="alert" hidden></p>
-    <section aria-label="Tables"><h2 class="tb-h2">Tables</h2><div class="tb-tables" id="tbTables"></div></section>
+    <section aria-label="Floor">
+        <div class="tb-floor-head">
+            <h2 class="tb-h2" id="tbFloorTitle"><?php echo $isFloor ? 'Floor' : 'Tables'; ?></h2>
+            <p class="ps-muted" id="tbFloorSummary" hidden></p>
+        </div>
+        <div class="tb-tables" id="tbTables"></div>
+    </section>
     <section aria-label="Tabs"><h2 class="tb-h2" id="tbTabsTitle">Open tabs</h2><div class="tb-tabs" id="tbTabs"></div></section>
 
     <dialog class="ps-dialog tb-panel" id="tbPanel" aria-labelledby="tbPanelTitle">
@@ -170,16 +187,56 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
         if (!r.ok) { showErr('tbError', r.error); return; }
         showErr('tbError', '');
         board = r;
+        const busy = r.tables.filter((t) => t.state === 'OCCUPIED').length;
+        const free = r.tables.length - busy;
+        const sum = $('tbFloorSummary');
+        if (sum) {
+            if (!r.tables.length) { sum.hidden = true; sum.textContent = ''; }
+            else {
+                sum.hidden = false;
+                sum.textContent = busy === 0 ? (free + ' tables free') : (busy + ' seated · ' + free + ' free');
+            }
+        }
+        const elapsed = (openedAt) => {
+            if (!openedAt) return '';
+            const at = new Date(String(openedAt).replace(' ', 'T'));
+            if (isNaN(at.getTime())) return '';
+            let mins = Math.floor((Date.now() - at.getTime()) / 60000);
+            if (mins < 0) mins = 0;
+            if (mins < 1) return '<1 min';
+            if (mins < 60) return mins + ' min';
+            return Math.floor(mins / 60) + 'h ' + String(mins % 60).padStart(2, '0') + ' min';
+        };
+        const toneOf = (tab) => !tab ? 'free' : (tab.status === 'PAID' ? 'paid' : (tab.status === 'PARTIALLY_PAID' ? 'partial' : 'open'));
+        const chipOf = (tab) => !tab ? 'Available' : (tab.status === 'PAID' ? 'Ready to close' : (tab.status === 'PARTIALLY_PAID' ? 'Partly paid' : 'Open'));
         $('tbTables').innerHTML = r.tables.length ? r.tables.map((t) => {
             const tab = r.tabs.find((x) => x.table_id === t.id && ['OPEN', 'PARTIALLY_PAID', 'PAID'].includes(x.status));
-            return '<button type="button" class="tb-table ' + (t.state === 'OCCUPIED' ? 'is-busy' : '') + '" data-table="' + t.id + '"' + (tab ? ' data-tab="' + esc(tab.uuid) + '"' : '') + '>'
-                + '<span class="tb-table-no">' + esc(t.no) + '</span><span class="tb-table-name">' + esc(t.name || '') + '</span>'
-                + '<span class="tb-table-state">' + (tab ? esc(tab.tab_no) + ' · ' + esc(tab.balance_text) + ' due' : 'Available') + '</span></button>';
+            const tone = toneOf(tab);
+            const meta = [];
+            if (tab && Number(tab.guest_count || 0) > 0) meta.push(tab.guest_count + ' guests');
+            if (tab) { const d = elapsed(tab.opened_at); if (d) meta.push(d); }
+            const name = (t.name || '').trim();
+            const showName = name && name.toLowerCase() !== String(t.no || '').toLowerCase();
+            return '<button type="button" class="tb-table is-' + tone + (tab ? ' is-busy' : '') + '" data-table="' + t.id + '"' + (tab ? ' data-tab="' + esc(tab.uuid) + '"' : '') + '>'
+                + '<span class="tb-table-chip">' + esc(chipOf(tab)) + '</span>'
+                + '<span class="tb-table-no">' + esc(t.no) + '</span>'
+                + (showName ? '<span class="tb-table-name">' + esc(name) + '</span>' : '')
+                + '<span class="tb-table-meta">' + esc(tab ? (meta.length ? meta.join(' · ') : tab.tab_no) : 'Tap to seat') + '</span>'
+                + '<span class="tb-table-state">' + (tab ? esc(tab.tab_no) + ' · ' + esc(tab.balance_text) + ' due' : '') + '</span></button>';
         }).join('') : '<p class="ps-muted">No tables yet.' + (TB.mayMove ? ' Use “Set up tables”.' : '') + '</p>';
-        $('tbTabsTitle').textContent = $('tbClosed').checked ? 'Closed and cancelled tabs' : 'Open tabs';
-        $('tbTabs').innerHTML = r.tabs.length ? '<div class="ps-table-wrap"><table class="ps-table"><thead><tr><th>Tab</th><th>Table</th><th>Customer</th><th>Waiter</th><th>Status</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>'
-            + r.tabs.map((t) => '<tr class="tb-click" data-tab="' + esc(t.uuid) + '"><td><strong>' + esc(t.tab_no) + '</strong></td><td>' + esc(t.table) + '</td><td>' + esc(t.customer) + '</td><td>' + esc(waiterName(t.waiter)) + '</td><td>' + esc(statusText(t.status, t.merged)) + '</td><td class="num">' + esc(t.total_text) + '</td><td class="num">' + esc(t.paid_text) + '</td><td class="num"><strong>' + esc(t.balance_text) + '</strong></td></tr>').join('')
-            + '</tbody></table></div>' : '<p class="ps-muted">No tabs.</p>';
+        const floor = !!TB.is_floor;
+        const q = $('tbSearch').value.trim();
+        const closed = $('tbClosed').checked;
+        let listTabs = r.tabs;
+        if (floor && !closed && !q) listTabs = r.tabs.filter((t) => !t.table_id);
+        $('tbTabsTitle').textContent = closed ? 'Closed and cancelled' : (floor ? (q ? 'Matching tabs' : 'Walk-in tabs') : 'Open tabs');
+        $('tbTabs').innerHTML = listTabs.length ? '<div class="ps-table-wrap"><table class="ps-table"><thead><tr><th>Tab</th><th>Table</th><th>Customer</th><th>Waiter</th><th>Status</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>'
+            + listTabs.map((t) => {
+                const guestBit = Number(t.guest_count || 0) > 0 ? (' · ' + t.guest_count + ' guests') : '';
+                const cust = (t.customer || '') + guestBit;
+                return '<tr class="tb-click" data-tab="' + esc(t.uuid) + '"><td><strong>' + esc(t.tab_no) + '</strong></td><td>' + esc(t.table) + '</td><td>' + esc(cust) + '</td><td>' + esc(waiterName(t.waiter)) + '</td><td>' + esc(statusText(t.status, t.merged)) + '</td><td class="num">' + esc(t.total_text) + '</td><td class="num">' + esc(t.paid_text) + '</td><td class="num"><strong>' + esc(t.balance_text) + '</strong></td></tr>';
+            }).join('')
+            + '</tbody></table></div>' : '<p class="ps-muted">' + (floor && !closed && !q ? 'No walk-in tabs.' : 'No tabs.') + '</p>';
     }
     function statusText(s, merged) { return merged ? 'Merged' : (({ OPEN: 'Open', PARTIALLY_PAID: 'Partly paid', PAID: 'Paid — ready to close', CLOSED: 'Closed', CANCELLED: 'Cancelled' })[s] || s); }
 
@@ -198,7 +255,9 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
         const t = current;
         const open = ['OPEN', 'PARTIALLY_PAID', 'PAID'].includes(t.status);
         $('tbPanelTitle').textContent = t.tab_no + ' · ' + t.table;
-        $('tbPanelSub').textContent = (t.merged ? t.cancel_reason : statusText(t.status)) + (t.customer ? ' · ' + t.customer : '') + ' · waiter ' + waiterName(t.waiter || t.opened_by) + ' · opened ' + t.opened_at
+        $('tbPanelSub').textContent = (t.merged ? t.cancel_reason : statusText(t.status))
+            + (Number(t.guest_count || 0) > 0 ? ' · ' + t.guest_count + ' guests' : '')
+            + (t.customer ? ' · ' + t.customer : '') + ' · waiter ' + waiterName(t.waiter || t.opened_by) + ' · opened ' + t.opened_at
             + (t.may.holder ? '' : ' · held by ' + t.holder_label);
         document.querySelectorAll('[data-tabcur]').forEach((e) => { e.textContent = t.currency; });
         const A = [];
@@ -221,7 +280,8 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
         t.lines.forEach((l) => { (rounds[l.round] = rounds[l.round] || []).push(l); });
         $('tbLines').innerHTML = Object.keys(rounds).length ? Object.keys(rounds).map((r) => '<h3 class="tb-h3">Round ' + esc(r) + '</h3><table class="ps-table"><tbody>'
             + rounds[r].map((l) => '<tr class="' + (l.status !== 'ACTIVE' ? 'tb-void' : '') + '"><td>' + esc(l.product) + (l.status !== 'ACTIVE' ? ' <small>(voided: ' + esc(l.void_reason || '') + ')</small>' : '') + (l.settled ? ' <small>(settled)</small>' : '')
-                + '<br><small class="ps-muted">' + esc(l.quantity) + (l.unit ? ' ' + esc(l.unit) : '') + ' × ' + esc(l.unit_text) + ' · ' + esc(l.added_by) + '</small></td><td class="num">' + esc(l.line_text) + '</td>'
+                + '<br><small class="ps-muted">' + (l.course ? esc(l.course) + ' · ' : '') + esc(l.quantity) + (l.unit ? ' ' + esc(l.unit) : '') + ' × ' + esc(l.unit_text) + ' · ' + esc(l.added_by)
+                + (l.note ? ' · ' + esc(l.note) : '') + '</small></td><td class="num">' + esc(l.line_text) + '</td>'
                 + '<td class="num nowrap">' + (open && l.status === 'ACTIVE' && !l.settled && t.may.manage
                     ? '<button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-qty="' + esc(l.uuid) + '" data-cur="' + esc(l.quantity) + '">Change qty</button> '
                       + '<button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-void="' + esc(l.uuid) + '">Void</button>' : '') + '</td></tr>').join('')
@@ -386,10 +446,10 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
 
     async function newTab(tableId) {
         const tbl = board.tables.find((t) => t.id === tableId);
-        const v = await ask(tbl ? 'Open a tab on table ' + tbl.no + (tbl.name ? ' · ' + tbl.name : '') : 'New walk-in tab', 'Customer name is optional. Tips on this tab go to the waiter unless you choose someone else when paying.',
-            [{ name: 'customer_name', label: 'Customer' }, { name: 'waiter', label: 'Waiter', options: waiterOptions(), value: TB.me }, { name: 'currency', label: 'Currency', options: TB.currencies.map((c) => [c, c]) }]);
+        const v = await ask(tbl ? 'Open a tab on table ' + tbl.no + (tbl.name ? ' · ' + tbl.name : '') : 'New walk-in tab', 'Customer name and guests are optional. Tips on this tab go to the waiter unless you choose someone else when paying.',
+            [{ name: 'customer_name', label: 'Customer' }, { name: 'guest_count', label: 'Guests', value: '0' }, { name: 'waiter', label: 'Waiter', options: waiterOptions(), value: TB.me }, { name: 'currency', label: 'Currency', options: TB.currencies.map((c) => [c, c]) }]);
         if (!v) return;
-        const r = await api('open', { table_id: String(tableId || 0), customer_name: v.customer_name, waiter: v.waiter, currency: v.currency }, 'open:' + (tableId || 'walk') + ':' + v.customer_name);
+        const r = await api('open', { table_id: String(tableId || 0), customer_name: v.customer_name, guest_count: String(v.guest_count || '0'), waiter: v.waiter, currency: v.currency }, 'open:' + (tableId || 'walk') + ':' + v.customer_name);
         if (!r.ok) { showErr('tbError', r.error); return; }
         await loadBoard();
         openTabPanel(r.tab_uuid);

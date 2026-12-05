@@ -95,13 +95,20 @@ if ($posConn) {
     // 2026-12-04: restaurant / bar tabs — "Add to tab" (a tab from Tabs & Tables → Add items arrives as ?tab=<id>).
     require_once __DIR__ . '/includes/tabs.php';
     $posTabsOn = psTabsEnabled($posConn);
+    $posRestaurantHome = $posTabsOn && psTabsServiceMode($posConn) === 'restaurant';
     $posTab = null;
     if ($posTabsOn && psTabValidUuid((string)($_GET['tab'] ?? ''))) {
         $tabLoaded = psTabLoad($posConn, psTabCtxWeb($posConn), (string)$_GET['tab']);
         if (!empty($tabLoaded['ok']) && in_array($tabLoaded['tab']['status'], psTabOpenStatuses(), true)) {
             $tl = $tabLoaded['tab'];
-            $posTab = ['uuid' => $tl['uuid'], 'tab_no' => $tl['tab_no'], 'currency' => $tl['currency'],
-                'table' => $tl['table_no'] ? 'Table ' . $tl['table_no'] . ($tl['table_name'] ? ' · ' . $tl['table_name'] : '') : 'Walk-in'];
+            $posTab = [
+                'uuid' => $tl['uuid'],
+                'tab_no' => $tl['tab_no'],
+                'currency' => $tl['currency'],
+                'table' => $tl['table_no'] ? ($tl['table_no'] . ($tl['table_name'] ? ' · ' . $tl['table_name'] : '')) : 'Walk-in',
+                'guest_count' => (int)($tl['guest_count'] ?? 0),
+                'opened_at' => (string)($tl['opened_at'] ?? ''),
+            ];
         }
     }
     // 2026-10-20: currencies this company sells in, with the rate in force now (the sale re-checks it).
@@ -115,6 +122,9 @@ if ($posConn) {
 $mayAddCustomer = $mayAddCustomer ?? false;
 $posQuote = $posQuote ?? null;
 $posQuoteError = $posQuoteError ?? '';
+$posTabsOn = $posTabsOn ?? false;
+$posRestaurantHome = $posRestaurantHome ?? false;
+$posTab = $posTab ?? null;
 
 $branch = htmlspecialchars((string)($_SESSION['selected_branch'] ?? $_SESSION['branch'] ?? ''));
 $cashier = htmlspecialchars((string)($_SESSION['logger'] ?? ''));
@@ -300,8 +310,13 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
     }
     </style>
 </head>
-<body class="ps-pos">
+<body class="ps-pos<?php echo (!empty($posRestaurantHome) || !empty($posTab)) ? ' ps-menu-bar' : ''; ?>">
     <div class="top">
+        <?php if (!empty($posRestaurantHome) || !empty($posTab)): ?>
+        <a class="btn btn-gray" href="tabs.php" style="white-space:nowrap;text-decoration:none"><?php
+            echo (!empty($posTab) || !empty($posRestaurantHome)) ? '← Table map' : '← Tabs &amp; Tables';
+        ?></a>
+        <?php endif; ?>
         <div class="brand"><span class="ps-mark"><?php echo ps_h(ps_initials($company !== '' ? $company : 'POS')); ?></span><?php echo $company !== '' ? $company : 'POS'; ?></div>
         <div class="search-wrap">
             <input class="search" id="search" type="text" autocomplete="off" maxlength="64"
@@ -377,9 +392,29 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
                 <div class="kicker order-cart-kicker">Cart</div>
             </div>
             <?php if (!empty($posTab)): ?>
-            <div id="tabBanner" class="hint" style="margin:6px 0 8px;padding:8px 10px;border-radius:8px;background:rgba(245,180,0,.12);border:1px solid rgba(245,180,0,.4)">
-                Adding to <strong><?php echo htmlspecialchars($posTab['tab_no'] . ' · ' . $posTab['table'], ENT_QUOTES, 'UTF-8'); ?></strong> — pick the items, then press “Add to <?php echo htmlspecialchars($posTab['tab_no'], ENT_QUOTES, 'UTF-8'); ?>”.
-                <a href="tabs.php?tab=<?php echo rawurlencode($posTab['uuid']); ?>">Back to the tab</a>
+            <!-- 2026-12-05: restaurant order chrome — table · guests · timer; Send / Pay in the foot -->
+            <div id="tabChrome" class="tab-chrome" style="margin:6px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <div>
+                    <div style="font-size:1.15rem;font-weight:700">
+                        <?php echo htmlspecialchars($posTab['table'], ENT_QUOTES, 'UTF-8'); ?>
+                        <span class="hint" style="font-weight:600;margin-left:6px"><?php echo htmlspecialchars($posTab['tab_no'], ENT_QUOTES, 'UTF-8'); ?></span>
+                    </div>
+                    <div class="hint" id="tabDuration" style="margin-top:2px"></div>
+                    <div class="hint" style="margin-top:4px">
+                        <a href="tabs.php">← Table map</a>
+                        · <a href="tabs.php?tab=<?php echo rawurlencode($posTab['uuid']); ?>">Open tab</a>
+                    </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px">
+                    <button type="button" class="btn btn-gray" style="min-width:36px;padding:6px 0" onclick="bumpTabGuests(-1)" title="Fewer guests">−</button>
+                    <span id="tabGuestLabel" style="min-width:64px;text-align:center;font-weight:600">Guests</span>
+                    <button type="button" class="btn btn-gray" style="min-width:36px;padding:6px 0" onclick="bumpTabGuests(1)" title="More guests">+</button>
+                </div>
+            </div>
+            <?php elseif (!empty($posRestaurantHome)): ?>
+            <div class="hint" style="margin:6px 0 8px;padding:8px 10px;border-radius:8px;background:rgba(23,138,67,.10);border:1px solid rgba(23,138,67,.35)">
+                Restaurant mode: table service lives on <a href="tabs.php"><strong>Restaurant POS</strong></a>.
+                This screen is for quick / takeaway sales — or use <em>Add to tab</em> after opening a table.
             </div>
             <?php endif; ?>
             <div id="quoteBanner" class="hint" hidden style="margin:6px 0 8px;padding:8px 10px;border-radius:8px;background:rgba(23,138,67,.12);border:1px solid rgba(23,138,67,.35)"></div>
@@ -388,11 +423,18 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
                 <div class="total"><span>Items</span><span id="itemCount">0</span></div>
                 <div class="total"><span>Subtotal</span><span id="subtotalAmount">$0.00</span></div>
                 <div class="total"><span>Total</span><span id="totalAmount">$0.00</span></div>
+                <?php if (!empty($posTab)): ?>
+                <div class="order-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                    <button class="btn btn-gray" type="button" data-pay onclick="restaurantPay()" title="Send any new items, then take payment on the tab">Pay</button>
+                    <button class="btn btn-blue" type="button" id="sendTabBtn" data-pay onclick="addToTab()">Send</button>
+                </div>
+                <button class="btn btn-gray" type="button" id="discardCartBtn" onclick="openDiscardCart()" style="margin-top:8px;width:100%">Clear cart</button>
+                <?php else: ?>
                 <div class="order-actions">
                     <button class="btn btn-gray" type="button" data-pay onclick="openTicket(false)" title="Show the customer the ticket">&#128065; View Ticket</button>
                     <?php if (!empty($posTabsOn)): ?>
                     <!-- 2026-12-04: "Place Order" did the same as Print / Submit; with tabs on it sends the cart to a tab instead. -->
-                    <button class="btn btn-yellow" type="button" data-pay onclick="addToTab()"><?php echo !empty($posTab) ? 'Add to ' . htmlspecialchars($posTab['tab_no'], ENT_QUOTES, 'UTF-8') : 'Add to tab'; ?></button>
+                    <button class="btn btn-yellow" type="button" data-pay onclick="addToTab()">Add to tab</button>
                     <?php else: ?>
                     <button class="btn btn-yellow" type="button" data-pay onclick="openPaymentScreen()">Place Order</button>
                     <?php endif; ?>
@@ -404,6 +446,7 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
                     <button class="btn btn-gray" type="button" id="holdSaleBtn" data-pay onclick="holdCurrentSale()" hidden>Hold sale</button>
                     <button class="btn btn-gray" type="button" id="heldSalesBtn" onclick="openHeldSales()" hidden>Held · 0</button>
                 </div>
+                <?php endif; ?>
                 <p class="pay-error" id="orderNotice" role="alert" hidden></p>
             </div>
         </aside>
@@ -847,7 +890,9 @@ function setPackQty(p, pack, qty) {
             unit: '',
             base_unit: p.base_unit || '',
             base_label: p.base_label || p.base_unit || '',
-            packs: p.packs || []
+            packs: p.packs || [],
+            course: String(p.category || '').trim(),
+            note: ''
         });
     }
     renderCart();
@@ -929,7 +974,9 @@ function setQty(product, qty) {
             base_unit: product.base_unit || '',
             base_label: product.base_label || product.base_unit || '',
             whole: !!product.whole,
-            packs: product.packs || []
+            packs: product.packs || [],
+            course: String(product.category || '').trim(),
+            note: ''
         });
     }
     renderCart();
@@ -1596,12 +1643,45 @@ const POS_DINE_ON = <?php echo !empty($posDineOn) ? 'true' : 'false'; ?>;
 // 2026-12-04: restaurant / bar tabs
 const POS_TAB = <?php echo json_encode($posTab ?? null, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 let tabSendId = null; // kept until the server confirms, so a retry after a dropped connection is not added twice
+let tabGuests = POS_TAB ? Number(POS_TAB.guest_count || 0) : 0;
 function tabUid() {
     return crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
 }
 function tabNotice(msg) {
     const n = document.getElementById('orderNotice');
     if (n) { n.textContent = msg || ''; n.hidden = !msg; }
+}
+function tabElapsed(openedAt) {
+    if (!openedAt) return '';
+    const at = new Date(String(openedAt).replace(' ', 'T'));
+    if (isNaN(at.getTime())) return '';
+    let mins = Math.floor((Date.now() - at.getTime()) / 60000);
+    if (mins < 0) mins = 0;
+    if (mins < 1) return '<1 min';
+    if (mins < 60) return mins + ' min';
+    return Math.floor(mins / 60) + 'h ' + String(mins % 60).padStart(2, '0') + ' min';
+}
+function syncTabChrome() {
+    if (!POS_TAB) return;
+    const g = document.getElementById('tabGuestLabel');
+    if (g) g.textContent = tabGuests > 0 ? tabGuests + ' guests' : 'Guests';
+    const d = document.getElementById('tabDuration');
+    if (d) d.textContent = tabElapsed(POS_TAB.opened_at);
+    const s = document.getElementById('sendTabBtn');
+    if (s) {
+        const n = cartLines().length;
+        s.textContent = n ? ('Send (' + n + ')') : 'Send';
+    }
+}
+async function bumpTabGuests(delta) {
+    if (!POS_TAB) return;
+    const next = Math.max(0, Math.min(999, tabGuests + delta));
+    if (next === tabGuests) return;
+    const r = await tabPost({ action: 'set_guests', tab: POS_TAB.uuid, action_id: tabUid(), guest_count: String(next) });
+    if (!r.ok) { tabNotice(r.error || 'Guests could not be updated.'); return; }
+    tabGuests = next;
+    POS_TAB.guest_count = next;
+    syncTabChrome();
 }
 async function tabPost(data) {
     try {
@@ -1613,16 +1693,29 @@ async function tabPost(data) {
 }
 async function sendCartToTab(tabUuid) {
     const lines = cartLines();
-    if (!lines.length) { tabNotice('Add items to the cart first.'); return; }
+    if (!lines.length) { tabNotice('Add items to the cart first.'); return false; }
     lines.forEach((l) => { if (!l.tabLineId) l.tabLineId = tabUid(); });
     tabSendId = tabSendId || tabUid();
-    const items = lines.map((l) => ({ uuid: l.tabLineId, product_id: l.product_id, quantity: String(l.quantity), pack_id: Number(l.pack_id || 0) }));
+    const items = lines.map((l) => ({
+        uuid: l.tabLineId, product_id: l.product_id, quantity: String(l.quantity), pack_id: Number(l.pack_id || 0),
+        note: String(l.note || '').trim().slice(0, 250), course: String(l.course || '').trim().slice(0, 80)
+    }));
     const r = await tabPost({ action: 'add', tab: tabUuid, action_id: tabSendId, items: JSON.stringify(items) });
-    if (!r.ok) { if (!r.offline) tabSendId = null; tabNotice(r.error || 'The items could not be added.'); return; }
+    if (!r.ok) { if (!r.offline) tabSendId = null; tabNotice(r.error || 'The items could not be added.'); return false; }
     tabSendId = null;
     cart = [];
     renderCart();
     location.href = 'tabs.php?tab=' + encodeURIComponent(tabUuid);
+    return true;
+}
+async function restaurantPay() {
+    tabNotice('');
+    if (!POS_TAB) { openPaymentScreen(); return; }
+    if (cartLines().length) {
+        await sendCartToTab(POS_TAB.uuid);
+        return;
+    }
+    location.href = 'tabs.php?tab=' + encodeURIComponent(POS_TAB.uuid);
 }
 async function addToTab() {
     tabNotice('');
@@ -2183,31 +2276,63 @@ function openPaymentScreen() {
         showOrderNotice('Please open a till session before completing a sale.');
     });
 }
+function editLineNote(productId, packId) {
+    const line = cart.find((item) => item.product_id === productId && Number(item.pack_id || 0) === Number(packId || 0));
+    if (!line) return;
+    const next = window.prompt('Kitchen note / modifier for ' + line.product, line.note || '');
+    if (next === null) return;
+    line.note = String(next).trim().slice(0, 250);
+    renderCart();
+}
+function renderCartLine(item) {
+    const available = ledgerText(item.ledger_qty);
+    const title = available === null
+        ? String(item.product || '')
+        : String(item.product || '') + ' · Stock: ' + available;
+    const lineTotal = (item.quantity * item.price).toFixed(2);
+    const packNote = item.pack_id ? ' · ' + item.pack_name + ' (' + unitsText(Number(item.factor_milli), item.base_label || '') + ')' : '';
+    const notePill = (item.note && String(item.note).trim())
+        ? '<div class="oline-note" style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;background:rgba(127,127,127,.15);font-size:11px">' + escapeHtml(String(item.note).trim()) + '</div>'
+        : '';
+    const noteBtn = POS_TAB
+        ? '<button type="button" class="btn btn-gray" style="padding:2px 8px;font-size:11px;min-height:0" onclick="editLineNote(' + escapeHtml(JSON.stringify(item.product_id)) + ',' + Number(item.pack_id || 0) + ')">Note</button>'
+        : '';
+    return '<div class="oline" title="' + escapeHtml(title) + '">'
+        + '<div class="oline-name">' + escapeHtml(item.product + packNote) + notePill + '</div>'
+        + '<button type="button" class="oline-qty" onclick="openQtyLine(' + escapeHtml(JSON.stringify(item.product_id)) + ',' + Number(item.pack_id || 0) + ')" title="Change quantity">×' + escapeHtml(item.pack_id ? String(item.quantity) : qtyLabel(item.quantity, item)) + '</button>'
+        + '<div class="oline-price">' + escapeHtml(fmtAmount(lineTotal)) + (noteBtn ? '<div style="margin-top:4px">' + noteBtn + '</div>' : '') + '</div>'
+        + '</div>';
+}
 function renderCart() {
     if (posQuote && cartLines().length === 0) { posQuote = null; renderQuoteBanner(); }
     const lines = cartLines();
     const totalCents = cartTotalCents();
     const money = formatMoney(totalCents);
-    document.getElementById('orderLines').innerHTML = lines.length
-        ? lines.map((item) => {
-            const available = ledgerText(item.ledger_qty);
-            const title = available === null
-                ? String(item.product || '')
-                : String(item.product || '') + ' · Stock: ' + available;
-            const lineTotal = (item.quantity * item.price).toFixed(2);
-            const packNote = item.pack_id ? ' · ' + item.pack_name + ' (' + unitsText(Number(item.factor_milli), item.base_label || '') + ')' : '';
-            return '<div class="oline" title="' + escapeHtml(title) + '">'
-                + '<div class="oline-name">' + escapeHtml(item.product + packNote) + '</div>'
-                + '<button type="button" class="oline-qty" onclick="openQtyLine(' + escapeHtml(JSON.stringify(item.product_id)) + ',' + Number(item.pack_id || 0) + ')" title="Change quantity">×' + escapeHtml(item.pack_id ? String(item.quantity) : qtyLabel(item.quantity, item)) + '</button>'
-                + '<div class="oline-price">' + escapeHtml(fmtAmount(lineTotal)) + '</div>'
-                + '</div>';
-        }).join('')
-        : '<p class="hint">No items yet. Add products from the menu.</p>';
+    let html;
+    if (!lines.length) {
+        html = '<p class="hint">No items yet. Add products from the menu.</p>';
+    } else if (POS_TAB || document.body.classList.contains('ps-menu-bar')) {
+        const groups = {};
+        lines.forEach((item) => {
+            const key = String(item.course || '').trim() || 'Other';
+            (groups[key] = groups[key] || []).push(item);
+        });
+        html = Object.keys(groups).sort((a, b) => {
+            if (a === 'Other') return 1;
+            if (b === 'Other') return -1;
+            return a.localeCompare(b);
+        }).map((course) => '<div class="oline-course" style="margin-top:8px"><div class="hint" style="font-weight:700;margin-bottom:4px">' + escapeHtml(course) + '</div>'
+            + groups[course].map(renderCartLine).join('') + '</div>').join('');
+    } else {
+        html = lines.map(renderCartLine).join('');
+    }
+    document.getElementById('orderLines').innerHTML = html;
     document.getElementById('itemCount').innerText = lines.reduce((sum, item) => sum + (item.measure ? 1 : item.quantity), 0);
     document.getElementById('subtotalAmount').innerText = money;
     document.getElementById('totalAmount').innerText = money;
     updateCustomerBadge();
     syncHeldUi();
+    syncTabChrome();
     if (document.getElementById('paySheet').classList.contains('show')) syncPayForm();
 }
 function isCashCustomerSearchValue(q) {
@@ -2872,6 +2997,8 @@ loadCatalog();
 loadQuoteIntoCart();
 renderCart();
 refreshTillLabel();
+syncTabChrome();
+if (POS_TAB) setInterval(syncTabChrome, 30000);
 if (posTillAlignError) {
     showOrderNotice(posTillAlignError);
 } else if (posTillAlignNote) {

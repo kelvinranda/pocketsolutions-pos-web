@@ -232,10 +232,12 @@ if (!function_exists('ps_session')) {
             ['ajax_pos.php', 'Web POS', 'cart', 'Sell'],
             ['all_receipts.php', 'Receipts', 'receipt', 'Sell'],
             ['tabs.php', 'Tabs & Tables', 'receipt', 'Sell'],
+            ['kitchen.php', 'Kitchen', 'receipt', 'Sell'],
             ['refund.php', 'Refunds', 'receipt', 'Sell'],
             ['quotations.php', 'Quotations', 'receipt', 'Sell'],
             ['zimra_day.php', 'ZIMRA Fiscal Day', 'receipt', 'Sell'],
             ['zimra_receipts.php', 'ZIMRA Fiscal Receipts', 'chart', 'Reports'],
+            ['tab_reports.php', 'Tabs & Tips', 'chart', 'Reports'],
 
             ['cash_movement.php', 'Cash In / Out', 'receipt', 'Till & Cash'],
             ['cash_reconciliation.php', 'Cash Reconciliation', 'receipt', 'Till & Cash'],
@@ -469,12 +471,27 @@ if (!function_exists('ps_session')) {
         echo '<nav class="ps-nav">';
         // 2026-11-03: each section is a dropdown; the section of the open page starts open (ps-theme.js remembers the rest).
         $sections = [];
+        $restaurantHome = !empty($_SESSION['ps_tabs_on']) && !empty($_SESSION['ps_service_mode']) && $_SESSION['ps_service_mode'] === 'restaurant';
         foreach (ps_nav_items() as $item) {
-            // 2026-12-04: Tabs & Tables only for companies that use tabs (set when tabs.php / the POS read the switch).
-            if ($item[0] === 'tabs.php' && empty($_SESSION['ps_tabs_on'])) {
+            // 2026-12-04: Tabs & Tables / Tabs & Tips only for companies that use tabs.
+            if (($item[0] === 'tabs.php' || $item[0] === 'tab_reports.php' || $item[0] === 'kitchen.php') && empty($_SESSION['ps_tabs_on'])) {
                 continue;
             }
+            // 2026-12-05: restaurant mode — Restaurant POS first, POS labelled Quick sale.
+            if ($restaurantHome && $item[0] === 'tabs.php') {
+                $item[1] = 'Restaurant POS';
+            }
+            if ($restaurantHome && $item[0] === 'ajax_pos.php') {
+                $item[1] = 'Quick sale';
+            }
             $sections[(string)($item[3] ?? '')][] = $item;
+        }
+        if ($restaurantHome && isset($sections['Sell'])) {
+            // Put Restaurant POS, then Kitchen, then Quick sale.
+            usort($sections['Sell'], static function ($a, $b) {
+                $rank = static fn($f) => $f === 'tabs.php' ? 0 : ($f === 'kitchen.php' ? 1 : ($f === 'ajax_pos.php' ? 2 : 3));
+                return $rank($a[0]) <=> $rank($b[0]);
+            });
         }
         $chev = '<svg class="ps-nav-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
         $secNo = 0;

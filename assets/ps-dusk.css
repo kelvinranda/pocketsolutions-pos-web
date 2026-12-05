@@ -576,6 +576,27 @@ html[data-theme] body.ps-pos .sheet { border-radius: var(--ps-radius-card); }
  * Each .cat carries its colour inline (set per Button Category on the Items page). The 6px
  * transparent left border lets that inline background show as a stripe; an inset shadow
  * paints the rest of the tab in the card colour. */
+/* Restaurant menu bar: full-colour pills (inline background = button group colour; no left stripe). */
+html[data-theme] body.ps-pos.ps-menu-bar .cat {
+    color: #fff !important;
+    border: 0 !important;
+    border-left: 0 !important;
+    box-shadow: none !important;
+    padding: 12px 18px !important;
+    background-clip: border-box !important;
+}
+html[data-theme] body.ps-pos.ps-menu-bar .cat:hover:not(.on) {
+    box-shadow: none !important;
+    filter: brightness(1.06);
+}
+html[data-theme] body.ps-pos.ps-menu-bar .cat.on,
+html[data-theme="light"] body.ps-pos.ps-menu-bar .cat.on {
+    outline: 2.5px solid #fff;
+    outline-offset: 0;
+    box-shadow: none !important;
+    filter: brightness(1.08);
+}
+
 html[data-theme] body.ps-pos .cat {
   min-height: 46px;
   padding: 0 16px;
@@ -1416,14 +1437,26 @@ body.ps-app .tb-bar .ps-input { max-width: 320px; }
 body.ps-app .tb-closed { display: inline-flex; gap: 6px; align-items: center; }
 body.ps-app .tb-h2 { font-size: 16px; margin: 18px 0 8px; }
 body.ps-app .tb-h3 { font-size: 13px; margin: 12px 0 6px; color: var(--ps-muted); text-transform: uppercase; letter-spacing: .04em; }
-body.ps-app .tb-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
-html[data-theme] body.ps-app .tb-table { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; border-radius: 12px; border: 1px solid var(--ps-line);
-  background: var(--ps-card); color: var(--ps-text); cursor: pointer; text-align: left; min-height: 86px; }
+body.ps-app .tb-floor-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+body.ps-app .tb-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
+html[data-theme] body.ps-app .tb-table { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 14px 14px 12px; border-radius: 14px; border: 1.5px solid var(--ps-line);
+  background: var(--ps-card); color: var(--ps-text); cursor: pointer; text-align: left; min-height: 148px; overflow: visible; height: auto; box-sizing: border-box; }
 html[data-theme] body.ps-app .tb-table:hover, html[data-theme] body.ps-app .tb-table:focus-visible { border-color: var(--ps-green, #2fce74); }
-html[data-theme] body.ps-app .tb-table.is-busy { border-color: #d4a017; background: rgba(245, 180, 0, .08); }
-body.ps-app .tb-table-no { font-size: 20px; font-weight: 700; }
-body.ps-app .tb-table-name { font-size: 12px; color: var(--ps-muted); }
-body.ps-app .tb-table-state { font-size: 12px; margin-top: auto; }
+html[data-theme] body.ps-app .tb-table.is-open { border-color: var(--ps-green, #2fce74); background: rgba(47, 206, 116, .08); }
+html[data-theme] body.ps-app .tb-table.is-partial { border-color: #d4a017; background: rgba(245, 180, 0, .10); }
+html[data-theme] body.ps-app .tb-table.is-paid { border-color: var(--ps-green, #2fce74); background: rgba(47, 206, 116, .14); }
+html[data-theme] body.ps-app .tb-table.is-busy { /* tone classes above */ }
+body.ps-app .tb-table-chip { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 8px; margin-bottom: 6px; background: rgba(127,127,127,.15); color: var(--ps-muted); }
+html[data-theme] body.ps-app .tb-table.is-open .tb-table-chip,
+html[data-theme] body.ps-app .tb-table.is-paid .tb-table-chip { background: var(--ps-green, #2fce74); color: #0b1a12; }
+html[data-theme] body.ps-app .tb-table.is-partial .tb-table-chip { background: #d4a017; color: #1a1405; }
+body.ps-app .tb-table-no { font-size: 28px; font-weight: 700; line-height: 1.15; }
+body.ps-app .tb-table-name { font-size: 12px; color: var(--ps-muted); line-height: 1.3; }
+body.ps-app .tb-table-name:empty { display: none; }
+body.ps-app .tb-table-meta { font-size: 12px; font-weight: 600; color: var(--ps-muted); margin-top: 6px; line-height: 1.35; }
+body.ps-app .tb-table-state { font-size: 12px; font-weight: 700; margin-top: auto; padding-top: 8px; line-height: 1.35; }
+body.ps-app .tb-table-state:empty { display: none; padding-top: 0; }
+body.ps-app.tb-floor .tb-tables { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 body.ps-app .tb-click { cursor: pointer; }
 body.ps-app .tb-panel { width: min(980px, 96vw); max-height: 92vh; }
 body.ps-app .tb-panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }

@@ -23,7 +23,7 @@ function psRolePermDefinitions(): array
     return [
         'sales_view' => ['See sales', 'Everyone\'s receipts, sales reports, dashboards, profit, cashier sales. Without it, people see only their own receipts.',
             [0, 0, 0], ['management_dashboard.php', 'sales_reports.php', 'cashier_sales.php', 'profit_report.php',
-                'zimra_receipts.php', 'ItemSales.php', 'InvestmentReport.php', 'income_statement.php']],
+                'zimra_receipts.php', 'ItemSales.php', 'InvestmentReport.php', 'income_statement.php', 'tab_reports.php']],
         // 2026-11-11: the Z report on its own. Until the admin sets it for a role, it follows that role's "See sales".
         'z_report' => ['Z Report', 'See the Z report (the day\'s sales by cashier, payment and currency) and print it, on the web and the desktop till.',
             [0, 0, 0], ['z_report.php', 'cashier_sales.php', 'generate_pdf.php']],

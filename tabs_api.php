@@ -57,10 +57,13 @@ $view = static function (array $loaded) use ($conn): array {
         'holder_label' => psTabHolderLabel((string)$t['holder']), 'table_id' => $t['table_id'] !== null ? (int)$t['table_id'] : 0,
         'table' => $t['table_no'] ? ($t['table_no'] . ($t['table_name'] ? ' · ' . $t['table_name'] : '')) : 'Walk-in',
         'customer' => $t['customer_name'], 'waiter' => $t['waiter'], 'opened_at' => $t['opened_at'], 'opened_by' => $t['opened_by'],
+        'guest_count' => (int)($t['guest_count'] ?? 0),
         'discount_reason' => $t['discount_reason'], 'merged' => !empty($t['merged_into']), 'cancel_reason' => (string)($t['cancel_reason'] ?? ''),
         'lines' => array_map(static fn($l) => ['uuid' => $l['uuid'], 'product' => $l['product'], 'quantity' => $l['quantity'], 'unit' => $l['sell_unit'],
             'unit_text' => $m($l['unit_cents']), 'line_text' => $m($l['line_cents']), 'status' => $l['status'], 'round' => (int)$l['round_no'],
-            'settled' => $l['settlement_id'] !== null, 'added_by' => $l['added_by'], 'added_at' => $l['added_at'], 'void_reason' => $l['void_reason']], $loaded['lines']),
+            'settled' => $l['settlement_id'] !== null, 'added_by' => $l['added_by'], 'added_at' => $l['added_at'], 'void_reason' => $l['void_reason'],
+            'note' => (string)($l['note'] ?? ''), 'course' => (string)($l['course'] ?? ''),
+            'kitchen_status' => (($ks = strtoupper(trim((string)($l['kitchen_status'] ?? '')))) !== '' ? $ks : ($l['status'] === 'ACTIVE' && $l['settlement_id'] === null ? 'QUEUED' : ''))], $loaded['lines']),
         'payments' => array_map(static fn($x) => ['uuid' => $x['uuid'], 'slip' => $x['slip_no'], 'method' => psPaymentMethodLabel($x['method']),
             'currency' => $x['currency'], 'given_text' => psFxFormat($conn, psMoneyFromCents((int)$x['amount_cents']), (string)$x['currency']),
             'apply_text' => $m($x['apply_cents']), 'tip_text' => (int)$x['tip_cents'] > 0 ? $m($x['tip_cents']) : '', 'tip_waiter' => (string)($x['tip_waiter'] ?? ''), 'status' => $x['status'],
@@ -95,7 +98,8 @@ switch ($a) {
                 'state' => $t['state'], 'tab' => $t['open_tab']], psTabTables($conn, $ctx['company'], $ctx['branch'])),
             'tabs' => array_map(static fn($t) => ['uuid' => $t['uuid'], 'tab_no' => $t['tab_no'], 'status' => $t['status'], 'merged' => !empty($t['merged_into']), 'currency' => $t['currency'],
                 'table' => $t['table_no'] ? $t['table_no'] . ($t['table_name'] ? ' · ' . $t['table_name'] : '') : 'Walk-in', 'table_id' => (int)$t['table_id'],
-                'customer' => $t['customer_name'], 'waiter' => $t['waiter'], 'opened_at' => $t['opened_at'], 'holder_label' => psTabHolderLabel((string)$t['holder']),
+                'customer' => $t['customer_name'], 'waiter' => $t['waiter'], 'opened_at' => $t['opened_at'], 'guest_count' => (int)($t['guest_count'] ?? 0),
+                'holder_label' => psTabHolderLabel((string)$t['holder']),
                 'total_text' => psFxFormat($conn, psMoneyFromCents((int)$t['total_cents']), (string)$t['currency']),
                 'paid_text' => psFxFormat($conn, psMoneyFromCents((int)$t['paid_cents']), (string)$t['currency']),
                 'balance_text' => psFxFormat($conn, psMoneyFromCents((int)$t['balance_cents']), (string)$t['currency']),
@@ -109,7 +113,17 @@ switch ($a) {
         // no break
     case 'open':
         $withTab(psTabOpen($conn, $ctx, ['uuid' => $act, 'table_id' => (int)$p('table_id', '0'), 'customer_name' => $p('customer_name'),
-            'customer_master_id' => (int)$p('customer_master_id', '0'), 'waiter' => $p('waiter', $ctx['user']), 'currency' => $p('currency'), 'notes' => $p('notes')]));
+            'customer_master_id' => (int)$p('customer_master_id', '0'), 'waiter' => $p('waiter', $ctx['user']), 'currency' => $p('currency'), 'notes' => $p('notes'),
+            'guest_count' => (int)$p('guest_count', '0')]));
+        // no break
+    case 'set_guests':
+        $withTab(psTabSetGuests($conn, $ctx, $tab, $act, (int)$p('guest_count', '0')));
+        // no break
+    case 'kitchen_board':
+        $out(['ok' => true, 'tickets' => psTabKitchenBoard($conn, $ctx, $p('course'))]);
+        // no break
+    case 'bump_kitchen':
+        $out(psTabBumpKitchen($conn, $ctx, $tab, $act, $p('line'), $p('kitchen_status')));
         // no break
     case 'add':
         $items = json_decode((string)($_POST['items'] ?? ''), true);

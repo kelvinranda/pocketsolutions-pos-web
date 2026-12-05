@@ -98,6 +98,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['restaurant_ta
     }
     $_POST = [];
 }
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['pos_service_mode'])) {
+    if (!psCsrfValidate()) {
+        $settingError = 'Invalid security token. Reload and try again.';
+    } else {
+        $r = psTabsSetServiceMode($conn, (string)$_POST['pos_service_mode'], (string)($_SESSION['logger'] ?? ''));
+        if (!empty($r['ok'])) {
+            header('Location: all_receipts.php?slip_setting=1');
+            exit;
+        }
+        $settingError = (string)$r['error'];
+    }
+    $_POST = [];
+}
 // 2026-10-31: company switch — restaurant order numbers (admin).
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['order_numbers_mode'])) {
     if (!psCsrfValidate()) {
@@ -177,6 +190,7 @@ foreach ($receipts_data as $r0) {
 }
 $dineOn = psDineOptionEnabled($conn);
 $tabsOn = psTabsEnabled($conn);
+$serviceMode = psTabsServiceMode($conn);
 $showDineCol = $dineOn;
 foreach ($receipts_data as $r0) {
     if (trim((string)($r0['dine_option'] ?? '')) !== '') {
@@ -281,6 +295,21 @@ $reprintCell = static function (array $row) use ($conn, $pickingOn, $h): string 
         <input type="hidden" name="restaurant_tabs_mode" value="<?php echo $tabsOn ? '0' : '1'; ?>">
         <button type="submit" class="ps-btn <?php echo $tabsOn ? 'ps-btn-outline' : 'ps-btn-default'; ?>"><?php echo $tabsOn ? 'Turn off' : 'Turn on'; ?></button>
     </form>
+    <?php if ($tabsOn): ?>
+    <form method="post" action="all_receipts.php" class="ps-card" style="padding:14px 16px;margin:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <?php echo psCsrfField(); ?>
+        <div style="flex:1;min-width:260px">
+            <strong>Till presentation:</strong>
+            <div class="ps-field-hint"><em>Mixed</em> keeps the POS as home with Tabs &amp; Tables in the menu.
+                <em>Restaurant</em> makes the floor (tables) home after open till — best for restaurant-only clients; quick sale stays available.</div>
+        </div>
+        <select class="ps-input" name="pos_service_mode" style="min-width:160px">
+            <option value="mixed"<?php echo $serviceMode === 'mixed' ? ' selected' : ''; ?>>Mixed (retail + tabs)</option>
+            <option value="restaurant"<?php echo $serviceMode === 'restaurant' ? ' selected' : ''; ?>>Restaurant (floor first)</option>
+        </select>
+        <button type="submit" class="ps-btn ps-btn-default">Save</button>
+    </form>
+    <?php endif; ?>
     <form method="post" action="all_receipts.php" enctype="multipart/form-data" class="ps-card" style="padding:14px 16px;margin:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <?php echo psCsrfField(); ?>
         <div style="flex:1;min-width:260px">

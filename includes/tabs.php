@@ -57,8 +57,24 @@ function psTabsEnabled(mysqli $conn, ?string $company = null): bool
     $on = $row !== null && (string)$row['setting_value'] === '1';
     if (session_status() === PHP_SESSION_ACTIVE && strcasecmp($company, trim((string)($_SESSION['the_company'] ?? ''))) === 0) {
         $_SESSION['ps_tabs_on'] = $on; // the menu shows "Tabs & Tables" only when on
+        $_SESSION['ps_service_mode'] = $on ? psTabsReadServiceMode($conn, $company) : 'retail';
     }
     return $on;
+}
+
+/** Raw setting read (no tabs-enabled check — avoids recursion from psTabsEnabled). */
+function psTabsReadServiceMode(mysqli $conn, string $company): string
+{
+    $st = mysqli_prepare($conn, "SELECT setting_value FROM cash_control_settings WHERE company_name = ? AND setting_key = 'pos_service_mode' LIMIT 1");
+    if (!$st) {
+        return 'mixed';
+    }
+    mysqli_stmt_bind_param($st, 's', $company);
+    mysqli_stmt_execute($st);
+    $row = mysqli_fetch_assoc(mysqli_stmt_get_result($st));
+    mysqli_stmt_close($st);
+    $m = strtolower(trim((string)($row['setting_value'] ?? '')));
+    return $m === 'restaurant' ? 'restaurant' : 'mixed';
 }
 
 /** Admin only. */
@@ -78,6 +94,58 @@ function psTabsSetEnabled(mysqli $conn, bool $on, string $by): array
         return ['ok' => false, 'error' => 'The setting could not be saved.'];
     }
     mysqli_stmt_bind_param($st, 'sss', $company, $v, $by);
+    $ok = mysqli_stmt_execute($st);
+    mysqli_stmt_close($st);
+    if ($ok && !$on) {
+        // Tabs off: fall back to retail presentation.
+        psTabsSetServiceMode($conn, 'retail', $by);
+    } elseif ($ok && $on && psTabsServiceMode($conn, $company) === 'retail') {
+        // First turn-on: mixed (quick sale + tabs) unless an admin already chose restaurant.
+        psTabsSetServiceMode($conn, 'mixed', $by);
+    }
+    return $ok ? ['ok' => true] : ['ok' => false, 'error' => 'The setting could not be saved.'];
+}
+
+/**
+ * How the till presents itself when tabs are on: retail (tabs off), mixed (Sell home + tabs),
+ * restaurant (floor / Tabs & Tables is home; quick sale stays as a side path).
+ */
+function psTabsServiceMode(mysqli $conn, ?string $company = null): string
+{
+    $company = $company ?? trim((string)($_SESSION['the_company'] ?? ''));
+    if ($company === '' || !psTabsEnabled($conn, $company)) {
+        return 'retail';
+    }
+    $t = mysqli_query($conn, "SHOW TABLES LIKE 'cash_control_settings'");
+    if (!$t || mysqli_num_rows($t) === 0) {
+        return 'mixed';
+    }
+    return psTabsReadServiceMode($conn, $company);
+}
+
+/** Admin only. Values: mixed | restaurant (retail is implied when tabs are off). */
+function psTabsSetServiceMode(mysqli $conn, string $mode, string $by): array
+{
+    if (strtolower(trim((string)($_SESSION['level'] ?? ''))) !== 'admin') {
+        return ['ok' => false, 'error' => 'Only an admin can change this setting.'];
+    }
+    $company = trim((string)($_SESSION['the_company'] ?? ''));
+    $mode = strtolower(trim($mode));
+    if (!in_array($mode, ['retail', 'mixed', 'restaurant'], true)) {
+        return ['ok' => false, 'error' => 'Choose retail, mixed or restaurant.'];
+    }
+    if ($company === '' || !psEnsureCashControlSettingsTable($conn)) {
+        return ['ok' => false, 'error' => 'The setting could not be saved.'];
+    }
+    if ($mode !== 'retail' && !psTabsEnabled($conn, $company)) {
+        return ['ok' => false, 'error' => 'Turn restaurant / bar tabs on first.'];
+    }
+    $st = mysqli_prepare($conn, "INSERT INTO cash_control_settings (company_name, setting_key, setting_value, updated_by, updated_at)
+        VALUES (?, 'pos_service_mode', ?, ?, NOW()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = NOW()");
+    if (!$st) {
+        return ['ok' => false, 'error' => 'The setting could not be saved.'];
+    }
+    mysqli_stmt_bind_param($st, 'sss', $company, $mode, $by);
     $ok = mysqli_stmt_execute($st);
     mysqli_stmt_close($st);
     return $ok ? ['ok' => true] : ['ok' => false, 'error' => 'The setting could not be saved.'];
@@ -237,6 +305,42 @@ function psTabsEnsureSchema(mysqli $conn): bool
     $c = mysqli_query($conn, "SHOW COLUMNS FROM pos_tab_payments LIKE 'tip_waiter'");
     if ($c && mysqli_num_rows($c) === 0
         && !mysqli_query($conn, "ALTER TABLE pos_tab_payments ADD COLUMN tip_waiter VARCHAR(250) NOT NULL DEFAULT '' AFTER tip_cents")) {
+        error_log('tabs: schema failed: ' . mysqli_error($conn));
+        return $ok = false;
+    }
+    // 2026-12-05: restaurant order chrome — guests on the tab; kitchen note + course on each line.
+    $c = mysqli_query($conn, "SHOW COLUMNS FROM pos_tabs LIKE 'guest_count'");
+    if ($c && mysqli_num_rows($c) === 0
+        && !mysqli_query($conn, "ALTER TABLE pos_tabs ADD COLUMN guest_count INT NOT NULL DEFAULT 0 AFTER notes")) {
+        error_log('tabs: schema failed: ' . mysqli_error($conn));
+        return $ok = false;
+    }
+    $c = mysqli_query($conn, "SHOW COLUMNS FROM pos_tab_lines LIKE 'note'");
+    if ($c && mysqli_num_rows($c) === 0
+        && !mysqli_query($conn, "ALTER TABLE pos_tab_lines ADD COLUMN note VARCHAR(250) NOT NULL DEFAULT '' AFTER added_at")) {
+        error_log('tabs: schema failed: ' . mysqli_error($conn));
+        return $ok = false;
+    }
+    $c = mysqli_query($conn, "SHOW COLUMNS FROM pos_tab_lines LIKE 'course'");
+    if ($c && mysqli_num_rows($c) === 0
+        && !mysqli_query($conn, "ALTER TABLE pos_tab_lines ADD COLUMN course VARCHAR(80) NOT NULL DEFAULT '' AFTER note")) {
+        error_log('tabs: schema failed: ' . mysqli_error($conn));
+        return $ok = false;
+    }
+    // 2026-12-05: KDS — kitchen board status on each line.
+    $c = mysqli_query($conn, "SHOW COLUMNS FROM pos_tab_lines LIKE 'kitchen_status'");
+    if ($c && mysqli_num_rows($c) === 0
+        && !mysqli_query($conn, "ALTER TABLE pos_tab_lines ADD COLUMN kitchen_status VARCHAR(20) NOT NULL DEFAULT '' AFTER course")) {
+        error_log('tabs: schema failed: ' . mysqli_error($conn));
+        return $ok = false;
+    }
+    // 2026-12-05 L2 — recipe BOM (ingredient qty per finished product); usage applied from till recipe_use.
+    if (!mysqli_query($conn, "CREATE TABLE IF NOT EXISTS pos_recipe_components (
+            product_id VARCHAR(64) NOT NULL,
+            ingredient_id VARCHAR(64) NOT NULL,
+            qty_milli BIGINT NOT NULL,
+            PRIMARY KEY (product_id, ingredient_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4")) {
         error_log('tabs: schema failed: ' . mysqli_error($conn));
         return $ok = false;
     }
@@ -682,11 +786,18 @@ function psTabOpen(mysqli $conn, array $ctx, array $in): array
     $custName = mb_substr(trim((string)($in['customer_name'] ?? '')), 0, 250);
     $waiter = mb_substr(trim((string)($in['waiter'] ?? $ctx['user'])), 0, 250);
     $notes = mb_substr(trim((string)($in['notes'] ?? '')), 0, 250);
+    $guests = (int)($in['guest_count'] ?? 0);
+    if ($guests < 0) {
+        $guests = 0;
+    }
+    if ($guests > 999) {
+        $guests = 999;
+    }
     $now = $trusted && !empty($in['opened_at']) ? (string)$in['opened_at'] : date('Y-m-d H:i:s');
     $tid = $tableId > 0 ? $tableId : null;
-    if (!psTabExec($conn, 'INSERT INTO pos_tabs (uuid, tab_no, company_name, branch, table_id, customer_master_id, customer_name, waiter, currency, status, holder, notes, opened_by, opened_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,\'OPEN\',?,?,?,?,?)', 'ssssiissssssss',
-        [$uuid, $tabNo, $ctx['company'], $ctx['branch'], $tid, $cust, $custName, $waiter, $currency, $ctx['holder'], $notes, $ctx['user'], $now, $now])) {
+    if (!psTabExec($conn, 'INSERT INTO pos_tabs (uuid, tab_no, company_name, branch, table_id, customer_master_id, customer_name, waiter, currency, status, holder, notes, guest_count, opened_by, opened_at, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,\'OPEN\',?,?,?,?,?,?)', 'ssssiissssissss',
+        [$uuid, $tabNo, $ctx['company'], $ctx['branch'], $tid, $cust, $custName, $waiter, $currency, $ctx['holder'], $notes, $guests, $ctx['user'], $now, $now])) {
         return psTabFail($conn, true, 'The tab could not be opened.');
     }
     $tabId = (int)mysqli_insert_id($conn);
@@ -699,7 +810,46 @@ function psTabOpen(mysqli $conn, array $ctx, array $in): array
 }
 
 /**
- * Add items. $items: [{uuid, product_id, quantity, pack_id?}] — each line has its own id (append-only, offline-safe).
+ * Set how many guests are on the tab (0 = unset). Idempotent by action uuid. Holder only when not a trusted till push.
+ */
+function psTabSetGuests(mysqli $conn, array $ctx, string $tabUuid, string $actionUuid, int $guestCount): array
+{
+    if (!psTabsEnsureSchema($conn) || !psTabValidUuid($actionUuid)) {
+        return ['ok' => false, 'error' => 'Guests could not be updated.'];
+    }
+    if ($seen = psTabSeen($conn, strtolower($actionUuid))) {
+        return $seen;
+    }
+    if ($guestCount < 0) {
+        $guestCount = 0;
+    }
+    if ($guestCount > 999) {
+        $guestCount = 999;
+    }
+    if (!mysqli_begin_transaction($conn)) {
+        return ['ok' => false, 'error' => 'Guests could not be updated.'];
+    }
+    $tab = psTabLock($conn, $ctx, $tabUuid);
+    if ($tab === null) {
+        return psTabFail($conn, true, 'That tab was not found.');
+    }
+    if (!in_array($tab['status'], psTabOpenStatuses(), true)) {
+        return psTabFail($conn, true, 'Tab ' . $tab['tab_no'] . ' is closed.');
+    }
+    if (empty($ctx['trusted']) && (string)$tab['holder'] !== (string)$ctx['holder']) {
+        return psTabFail($conn, true, 'This tab is held elsewhere. Take it over first.');
+    }
+    psTabExec($conn, 'UPDATE pos_tabs SET guest_count = ?, updated_at = NOW(), version = version + 1 WHERE id = ?', 'ii', [$guestCount, (int)$tab['id']]);
+    $res = ['ok' => true, 'guest_count' => $guestCount];
+    if (!psTabEvent($conn, $ctx, strtolower($actionUuid), (int)$tab['id'], 'SET_GUESTS', ['guest_count' => $guestCount], null, $res)
+        || !mysqli_commit($conn)) {
+        return psTabFail($conn, true, 'Guests could not be updated.');
+    }
+    return $res;
+}
+
+/**
+ * Add items. $items: [{uuid, product_id, quantity, pack_id?, note?, course?}] — each line has its own id (append-only, offline-safe).
  * Prices are taken now and kept with the line. Stock: the branch must hold enough for this tab's new items plus what
  * every open tab already holds for the same products (nothing leaves stock until settlement).
  */
@@ -785,9 +935,15 @@ function psTabAddItems(mysqli $conn, array $ctx, string $tabUuid, string $action
         $taxCents = isset($pl['tax_amount']) && $pl['tax_amount'] !== null ? (int)psDecimalCents((string)$pl['tax_amount']) : null;
         $packId = $isPack ? (int)$pl['pack_id'] : null;
         $unit = $isPack ? (string)$pl['sell_unit'] : '';
-        if (!psTabExec($conn, 'INSERT INTO pos_tab_lines (uuid, tab_id, product_id, product, pack_id, sell_unit, quantity, unit_cents, line_cents, tax_cents, tax_code, round_no, added_by, added_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', 'sississiiisiss',
-            [$lineUuid, (int)$tab['id'], (string)$pl['product_id'], (string)$pl['product'], $packId, $unit, $qty, $unitCents, $lineCents, $taxCents, (string)($pl['tax_code'] ?? ''), $round, $ctx['user'], $now])) {
+        $note = mb_substr(trim((string)($items[$i]['note'] ?? '')), 0, 250);
+        $course = mb_substr(trim((string)($items[$i]['course'] ?? '')), 0, 80);
+        $kitchen = strtoupper(mb_substr(trim((string)($items[$i]['kitchen_status'] ?? 'QUEUED')), 0, 20));
+        if ($kitchen === '') {
+            $kitchen = 'QUEUED';
+        }
+        if (!psTabExec($conn, 'INSERT INTO pos_tab_lines (uuid, tab_id, product_id, product, pack_id, sell_unit, quantity, unit_cents, line_cents, tax_cents, tax_code, round_no, added_by, added_at, note, course, kitchen_status)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', 'sississiiisisssss',
+            [$lineUuid, (int)$tab['id'], (string)$pl['product_id'], (string)$pl['product'], $packId, $unit, $qty, $unitCents, $lineCents, $taxCents, (string)($pl['tax_code'] ?? ''), $round, $ctx['user'], $now, $note, $course, $kitchen])) {
             return psTabFail($conn, true, 'The items could not be added.');
         }
         $added++;
@@ -831,7 +987,7 @@ function psTabVoidLine(mysqli $conn, array $ctx, string $tabUuid, string $action
         return psTabFail($conn, true, 'That item was already settled. Refund it from the receipt instead.');
     }
     if ($line['status'] === 'ACTIVE') {
-        psTabExec($conn, "UPDATE pos_tab_lines SET status = 'VOIDED', void_reason = ?, voided_by = ?, voided_at = NOW() WHERE id = ?", 'ssi', [mb_substr($reason, 0, 250), $ctx['user'], (int)$line['id']]);
+        psTabExec($conn, "UPDATE pos_tab_lines SET status = 'VOIDED', void_reason = ?, voided_by = ?, voided_at = NOW(), kitchen_status = 'VOID' WHERE id = ?", 'ssi', [mb_substr($reason, 0, 250), $ctx['user'], (int)$line['id']]);
         psTabRefreshStatus($conn, (int)$tab['id']);
     }
     $res = ['ok' => true];
@@ -841,6 +997,102 @@ function psTabVoidLine(mysqli $conn, array $ctx, string $tabUuid, string $action
         return psTabFail($conn, true, 'The item could not be voided.');
     }
     return $res;
+}
+
+/**
+ * 2026-12-05 KDS: advance a line QUEUED → FIRING → READY → SERVED (or set kitchen_status).
+ * Any till staff with tabs on may bump; no special manage permission (kitchen speed).
+ */
+function psTabBumpKitchen(mysqli $conn, array $ctx, string $tabUuid, string $actionUuid, string $lineUuid, string $toStatus = ''): array
+{
+    if (!psTabsEnsureSchema($conn) || !psTabValidUuid($actionUuid)) {
+        return ['ok' => false, 'error' => 'The action id is not valid.'];
+    }
+    if ($seen = psTabSeen($conn, strtolower($actionUuid))) {
+        return $seen;
+    }
+    $order = ['QUEUED', 'FIRING', 'READY', 'SERVED'];
+    $to = strtoupper(trim($toStatus));
+    if (!mysqli_begin_transaction($conn)) {
+        return ['ok' => false, 'error' => 'Kitchen status could not be updated.'];
+    }
+    $tab = psTabLock($conn, $ctx, $tabUuid);
+    if ($tab === null) {
+        return psTabFail($conn, true, 'That tab was not found.', ['retry' => true]);
+    }
+    if (!in_array((string)$tab['status'], ['OPEN', 'PARTIALLY_PAID', 'PAID'], true)) {
+        return psTabFail($conn, true, 'That tab is closed.');
+    }
+    $line = psTabOne($conn, 'SELECT * FROM pos_tab_lines WHERE uuid = ? AND tab_id = ? FOR UPDATE', 'si', [strtolower($lineUuid), (int)$tab['id']]);
+    if ($line === null) {
+        return psTabFail($conn, true, 'That kitchen item was not found.');
+    }
+    if ($line['status'] !== 'ACTIVE' || $line['settlement_id'] !== null) {
+        return psTabFail($conn, true, 'That item is no longer on the kitchen board.');
+    }
+    $cur = strtoupper(trim((string)($line['kitchen_status'] ?? '')));
+    if ($cur === '') {
+        $cur = 'QUEUED';
+    }
+    if ($to === '') {
+        $i = array_search($cur, $order, true);
+        if ($i === false || $i >= count($order) - 1) {
+            return psTabFail($conn, true, 'That item is already served.');
+        }
+        $to = $order[$i + 1];
+    }
+    if (!in_array($to, $order, true) && $to !== 'VOID') {
+        return psTabFail($conn, true, 'Unknown kitchen status.');
+    }
+    psTabExec($conn, 'UPDATE pos_tab_lines SET kitchen_status = ? WHERE id = ?', 'si', [$to, (int)$line['id']]);
+    $res = ['ok' => true, 'kitchen_status' => $to, 'line_uuid' => $line['uuid']];
+    if (!psTabEvent($conn, $ctx, strtolower($actionUuid), (int)$tab['id'], 'KITCHEN',
+            ['line_uuid' => $line['uuid'], 'kitchen_status' => $to], null, $res)
+        || !mysqli_commit($conn)) {
+        return psTabFail($conn, true, 'Kitchen status could not be updated.');
+    }
+    return $res;
+}
+
+/** Open kitchen tickets for the branch (active unsettled lines in QUEUED/FIRING/READY). */
+function psTabKitchenBoard(mysqli $conn, array $ctx, string $courseFilter = ''): array
+{
+    if (!psTabsEnsureSchema($conn)) {
+        return [];
+    }
+    $courseFilter = trim($courseFilter);
+    $sql = "SELECT l.*, t.uuid AS tab_uuid, t.tab_no, t.table_id, t.customer_name, t.status AS tab_status,
+                   COALESCE(tbl.table_no, '') AS table_no, COALESCE(tbl.name, '') AS table_name
+            FROM pos_tab_lines l
+            INNER JOIN pos_tabs t ON t.id = l.tab_id
+            LEFT JOIN pos_tables tbl ON tbl.id = t.table_id
+            WHERE t.company_name = ? AND t.branch = ? AND t.status IN ('OPEN','PARTIALLY_PAID','PAID')
+              AND l.status = 'ACTIVE' AND l.settlement_id IS NULL
+              AND (l.kitchen_status IN ('QUEUED','FIRING','READY') OR l.kitchen_status = '' OR l.kitchen_status IS NULL)
+            ORDER BY FIELD(IF(l.kitchen_status='' OR l.kitchen_status IS NULL,'QUEUED',l.kitchen_status),'READY','FIRING','QUEUED'), l.added_at";
+    $rows = psTabAll($conn, $sql, 'ss', [$ctx['company'], $ctx['branch']]);
+    $out = [];
+    foreach ($rows as $r) {
+        $course = trim((string)($r['course'] ?? ''));
+        if ($course === '') {
+            $course = 'Other';
+        }
+        if ($courseFilter !== '' && strcasecmp($course, $courseFilter) !== 0) {
+            continue;
+        }
+        $ks = strtoupper(trim((string)($r['kitchen_status'] ?? '')));
+        if ($ks === '') {
+            $ks = 'QUEUED';
+        }
+        $table = $r['table_id'] === null ? 'Walk-in' : trim(($r['table_no'] ?? '') . (trim((string)($r['table_name'] ?? '')) !== '' ? ' · ' . $r['table_name'] : ''));
+        $out[] = [
+            'line_uuid' => $r['uuid'], 'tab_uuid' => $r['tab_uuid'], 'tab_no' => $r['tab_no'], 'table' => $table,
+            'product' => $r['product'], 'quantity' => $r['quantity'], 'sell_unit' => (string)$r['sell_unit'],
+            'course' => $course, 'note' => (string)($r['note'] ?? ''), 'round' => (int)$r['round_no'],
+            'kitchen_status' => $ks, 'added_at' => $r['added_at'], 'added_by' => $r['added_by'],
+        ];
+    }
+    return $out;
 }
 
 /**
@@ -1528,16 +1780,47 @@ function psTabBillText(mysqli $conn, array $ctx, string $tabUuid, bool $record =
     $t .= str_pad('NOT A RECEIPT', $w, ' ', STR_PAD_BOTH) . "\n" . $line;
     $t .= 'Tab     : ' . $tab['tab_no'] . "\n";
     $t .= 'Table   : ' . ($tab['table_no'] ? $tab['table_no'] . ($tab['table_name'] ? ' (' . $tab['table_name'] . ')' : '') : 'Walk-in') . "\n";
+    if ((int)($tab['guest_count'] ?? 0) > 0) {
+        $t .= 'Guests  : ' . (int)$tab['guest_count'] . "\n";
+    }
     if ($tab['customer_name'] !== '') {
         $t .= 'Customer: ' . $tab['customer_name'] . "\n";
     }
     $t .= 'Waiter  : ' . psTabStaffName($conn, (string)($tab['waiter'] !== '' ? $tab['waiter'] : $tab['opened_by'])) . "\n";
     $t .= 'Date    : ' . date('Y-m-d H:i') . "\n" . $line;
+    $billLines = [];
     foreach ($loaded['lines'] as $l) {
         if ($l['status'] !== 'ACTIVE' || $l['settlement_id'] !== null) {
             continue;
         }
+        $billLines[] = $l;
+    }
+    usort($billLines, static function ($a, $b) {
+        $ca = trim((string)($a['course'] ?? ''));
+        $cb = trim((string)($b['course'] ?? ''));
+        if ($ca === '') {
+            $ca = "\xFF";
+        }
+        if ($cb === '') {
+            $cb = "\xFF";
+        }
+        $c = strcasecmp($ca, $cb);
+        return $c !== 0 ? $c : ((int)$a['id'] <=> (int)$b['id']);
+    });
+    $courseHead = null;
+    foreach ($billLines as $l) {
+        $course = trim((string)($l['course'] ?? ''));
+        if ($course === '') {
+            $course = 'Other';
+        }
+        if ($courseHead !== $course) {
+            $courseHead = $course;
+            $t .= $course . "\n";
+        }
         $t .= $l['product'] . "\n";
+        if (trim((string)($l['note'] ?? '')) !== '') {
+            $t .= '  * ' . trim((string)$l['note']) . "\n";
+        }
         $t .= $lr('  ' . $l['quantity'] . ($l['sell_unit'] !== '' ? ' ' . $l['sell_unit'] : '') . ' x ' . $m((int)$l['unit_cents']), $m((int)$l['line_cents']));
     }
     $t .= $line;
@@ -1675,7 +1958,7 @@ function psTabTillSeed(mysqli $conn, string $company, string $branch): array
 {
     $on = psTabsEnabled($conn, $company);
     if (!$on || !psTabsEnsureSchema($conn)) {
-        return ['enabled' => $on, 'tables' => [], 'waiters' => [], 'open' => []];
+        return ['enabled' => $on, 'service_mode' => 'retail', 'tables' => [], 'waiters' => [], 'open' => []];
     }
     $ctx = ['company' => $company, 'branch' => $branch, 'level' => '', 'user' => '', 'holder' => '', 'source' => 'SEED'];
     $tabs = [];
@@ -1685,11 +1968,13 @@ function psTabTillSeed(mysqli $conn, string $company, string $branch): array
             'uuid' => $t['uuid'], 'tab_no' => $t['tab_no'], 'status' => $t['status'], 'currency' => $t['currency'], 'holder' => $t['holder'],
             'table_id' => $t['table_id'] !== null ? (int)$t['table_id'] : 0, 'customer_name' => $t['customer_name'], 'waiter' => $t['waiter'],
             'opened_by' => $t['opened_by'], 'opened_at' => $t['opened_at'], 'discount' => psMoneyFromCents((int)$t['discount_cents']),
-            'discount_reason' => (string)$t['discount_reason'], 'version' => (int)$t['version'],
+            'discount_reason' => (string)$t['discount_reason'], 'guest_count' => (int)($t['guest_count'] ?? 0), 'version' => (int)$t['version'],
             'lines' => array_map(static fn($l) => ['uuid' => $l['uuid'], 'product_id' => (string)$l['product_id'], 'product' => $l['product'],
                 'pack_id' => (int)$l['pack_id'], 'sell_unit' => (string)$l['sell_unit'], 'quantity' => (string)$l['quantity'],
                 'unit_price' => psMoneyFromCents((int)$l['unit_cents']), 'line_total' => psMoneyFromCents((int)$l['line_cents']), 'status' => $l['status'],
-                'void_reason' => (string)$l['void_reason'], 'round' => (int)$l['round_no'], 'added_by' => $l['added_by'], 'added_at' => $l['added_at']],
+                'void_reason' => (string)$l['void_reason'], 'round' => (int)$l['round_no'], 'added_by' => $l['added_by'], 'added_at' => $l['added_at'],
+                'note' => (string)($l['note'] ?? ''), 'course' => (string)($l['course'] ?? ''),
+                'kitchen_status' => (string)($l['kitchen_status'] ?? '')],
                 psTabAll($conn, 'SELECT * FROM pos_tab_lines WHERE tab_id = ? AND settlement_id IS NULL ORDER BY id', 'i', [$id])),
             'payments' => array_map(static fn($p) => ['uuid' => $p['uuid'], 'slip_no' => $p['slip_no'], 'method' => $p['method'], 'currency' => $p['currency'],
                 'amount' => psMoneyFromCents((int)$p['amount_cents']), 'change' => psMoneyFromCents((int)$p['change_cents']),
@@ -1700,6 +1985,7 @@ function psTabTillSeed(mysqli $conn, string $company, string $branch): array
     }
     return [
         'enabled' => true,
+        'service_mode' => psTabsServiceMode($conn, $company), // mixed | restaurant (desktop board-first when restaurant)
         'tables' => array_map(static fn($t) => ['id' => (int)$t['id'], 'no' => (string)$t['table_no'], 'name' => (string)$t['name'], 'sort' => (int)$t['sort_order']],
             psTabTables($conn, $company, $branch)),
         'waiters' => psTabWaiters($conn, $company, $branch),

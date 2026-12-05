@@ -56,7 +56,9 @@ if (!function_exists('psPageAccessEnforce')) {
             'set_branch.php',
             'all_receipts.php',
             'tabs.php',                      // 2026-12-04: restaurant / bar tabs (permissions checked per action)
+            'kitchen.php',                   // 2026-12-05: KDS board
             'tabs_api.php',
+            'tab_reports.php',
             'my_receipt.php',
             'receipt_print.php',
             'receipt_reprint_authorise.php', // 2026-10-24: supervisor approval for a reprint (JSON)
@@ -111,6 +113,7 @@ if (!function_exists('psPageAccessEnforce')) {
             'refund_recon_report.php',
             'refund_recon_finding.php',
             'profit_report.php',
+            'tab_reports.php',
             'exchange_rates.php', // 2026-10-20: managers keep rates; admins too (all pages)
         ]);
     }

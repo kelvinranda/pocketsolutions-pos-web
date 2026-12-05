@@ -689,6 +689,16 @@ function psDtSeed(mysqli $conn, array $till): array
 }
 
 /**
+ * 2026-12-05 L2: accept recipe_use from the till (BOM usage on Send). Full ingredient stock posting follows in L2 web.
+ */
+function psDtPushRecipeUse(mysqli $conn, array $till, array $ev, string $uuid): array
+{
+    require_once __DIR__ . '/tabs.php';
+    psTabsEnsureSchema($conn);
+    return ['status' => 'ok', 'server_ref' => $uuid];
+}
+
+/**
  * 2026-12-05: one tab action from a till (offline-first). Each carries its own id; the till's prices and payments are
  * kept ("trusted"). Status retry = waiting for something it depends on (its tab, session or sale) to sync.
  */
@@ -721,11 +731,18 @@ function psDtPushTab(mysqli $conn, array $till, array $ev, string $uuid, string 
         case 'tab_open':
             $at = psDtTime($ev['opened_at'] ?? '');
             $r = psTabOpen($conn, $ctx, ['uuid' => $uuid, 'tab_no' => $s('tab_no'), 'table_id' => (int)($ev['table_id'] ?? 0), 'customer_name' => $s('customer_name'),
-                'waiter' => $s('waiter') !== '' ? $s('waiter') : $ctx['user'], 'currency' => $s('currency'), 'notes' => $s('notes'), 'opened_at' => $at]);
+                'waiter' => $s('waiter') !== '' ? $s('waiter') : $ctx['user'], 'currency' => $s('currency'), 'notes' => $s('notes'),
+                'guest_count' => (int)($ev['guest_count'] ?? 0), 'opened_at' => $at]);
             $issue = (string)($r['table_conflict'] ?? '');
+            break;
+        case 'tab_set_guests':
+            $r = psTabSetGuests($conn, $ctx, $tab, $uuid, (int)($ev['guest_count'] ?? 0));
             break;
         case 'tab_add':
             $r = psTabAddItems($conn, $ctx, $tab, $uuid, is_array($ev['items'] ?? null) ? $ev['items'] : []);
+            break;
+        case 'tab_kitchen':
+            $r = psTabBumpKitchen($conn, $ctx, $tab, $uuid, $s('line_uuid'), $s('kitchen_status'));
             break;
         case 'tab_void':
             $r = psTabVoidLine($conn, $ctx, $tab, $uuid, $s('line_uuid'), $s('reason'));
@@ -746,8 +763,16 @@ function psDtPushTab(mysqli $conn, array $till, array $ev, string $uuid, string 
         case 'tab_transfer':
             $r = psTabTransfer($conn, $ctx, $tab, $uuid, (int)($ev['table_id'] ?? 0));
             break;
+        case 'tab_merge':
+            // 2026-12-05: till merges fromUuid into tab_uuid (into).
+            $r = psTabMerge($conn, $ctx, $tab, $uuid, $s('from'));
+            break;
         case 'tab_cancel':
             $r = psTabCancel($conn, $ctx, $tab, $uuid, $s('reason'));
+            break;
+        case 'tab_reopen':
+            // 2026-12-05: manager reopens a closed tab (its first sale stays; new items settle as another sale).
+            $r = psTabReopen($conn, $ctx, $tab, $uuid, $s('reason'));
             break;
         case 'tab_takeover':
             $r = psTabTakeOver($conn, $ctx, $tab, $uuid);
@@ -923,6 +948,8 @@ function psDtProcessEvent(mysqli $conn, array $till, array $ev): array
         'account_payment' => 'psDtPushAccountPayment',
         'quotation_save' => 'psDtPushQuotationSave',
         'quotation_cancel' => 'psDtPushQuotationCancel',
+        // 2026-12-05 L2: recipe ingredient usage from Send (stock apply expanded later).
+        'recipe_use' => 'psDtPushRecipeUse',
     ];
     if (strncmp($type, 'tab_', 4) === 0) {
         // 2026-12-05: restaurant tabs from a till. Each tab action is idempotent on its own id and runs in its own

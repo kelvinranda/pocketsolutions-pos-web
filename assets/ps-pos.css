@@ -62,6 +62,44 @@ body {
     font-weight: 700;
 }
 .cat.on { outline: 2px solid #fff; }
+
+/* 2026-12-05: restaurant / tab order — sticky horizontal coloured category pills (Starters, Mains, Dessert…) */
+body.ps-pos.ps-menu-bar .menu {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-top: 0;
+}
+body.ps-pos.ps-menu-bar .cats {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 8px;
+    padding: 12px 0 10px;
+    margin: 0 0 4px;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--ps-bg);
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+body.ps-pos.ps-menu-bar .cat {
+    flex: 0 0 auto;
+    min-width: 110px;
+    white-space: nowrap;
+    text-align: center;
+    border-radius: 12px;
+    padding: 12px 18px;
+    box-shadow: none;
+}
+body.ps-pos.ps-menu-bar .grid {
+    flex: 1 1 auto;
+    overflow: auto;
+    min-height: 0;
+    padding-bottom: 16px;
+}
 .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
