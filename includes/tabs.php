@@ -648,26 +648,41 @@ function psTabOpen(mysqli $conn, array $ctx, array $in): array
     if (!mysqli_begin_transaction($conn)) {
         return ['ok' => false, 'error' => 'The tab could not be opened.'];
     }
+    $trusted = !empty($ctx['trusted']);
+    $tableConflict = '';
     if ($tableId > 0) {
         $t = psTabOne($conn, 'SELECT id, table_no FROM pos_tables WHERE id = ? AND company_name = ? AND branch = ? AND active = 1 FOR UPDATE', 'iss', [$tableId, $ctx['company'], $ctx['branch']]);
         if ($t === null) {
-            return psTabFail($conn, true, 'That table was not found.');
-        }
-        if ($busy = psTabOne($conn, "SELECT tab_no FROM pos_tabs WHERE table_id = ? AND status IN ('OPEN','PARTIALLY_PAID','PAID') LIMIT 1", 'i', [$tableId])) {
-            return psTabFail($conn, true, 'Table ' . $t['table_no'] . ' already has tab ' . $busy['tab_no'] . '. Open that tab, or choose another table.', ['table_busy' => true]);
+            if (!$trusted) {
+                return psTabFail($conn, true, 'That table was not found.');
+            }
+            $tableConflict = 'The table was removed; the tab is a walk-in.';
+            $tableId = 0;
+        } elseif ($busy = psTabOne($conn, "SELECT tab_no FROM pos_tabs WHERE table_id = ? AND status IN ('OPEN','PARTIALLY_PAID','PAID') LIMIT 1", 'i', [$tableId])) {
+            if (!$trusted) {
+                return psTabFail($conn, true, 'Table ' . $t['table_no'] . ' already has tab ' . $busy['tab_no'] . '. Open that tab, or choose another table.', ['table_busy' => true]);
+            }
+            // Opened offline on a till while someone else took the table: keep the tab, as a walk-in.
+            $tableConflict = 'Table ' . $t['table_no'] . ' already had tab ' . $busy['tab_no'] . '; this tab is a walk-in.';
+            $tableId = 0;
         }
     }
-    // Tab number per company (never touches the invoice sequence).
-    psTabExec($conn, 'INSERT IGNORE INTO pos_tab_seq (company_name, next_no) VALUES (?, 1)', 's', [$ctx['company']]);
-    $seq = psTabOne($conn, 'SELECT next_no FROM pos_tab_seq WHERE company_name = ? FOR UPDATE', 's', [$ctx['company']]);
-    $n = (int)($seq['next_no'] ?? 1);
-    psTabExec($conn, 'UPDATE pos_tab_seq SET next_no = next_no + 1 WHERE company_name = ?', 's', [$ctx['company']]);
-    $tabNo = 'TAB-' . str_pad((string)$n, 4, '0', STR_PAD_LEFT);
+    $tillNo = (string)($in['tab_no'] ?? '');
+    if ($trusted && preg_match('/^[A-Za-z0-9]{1,10}-T\d{1,7}$/', $tillNo)) {
+        $tabNo = $tillNo; // a till numbers its own tabs offline (T01-T0003)
+    } else {
+        // Tab number per company (never touches the invoice sequence).
+        psTabExec($conn, 'INSERT IGNORE INTO pos_tab_seq (company_name, next_no) VALUES (?, 1)', 's', [$ctx['company']]);
+        $seq = psTabOne($conn, 'SELECT next_no FROM pos_tab_seq WHERE company_name = ? FOR UPDATE', 's', [$ctx['company']]);
+        $n = (int)($seq['next_no'] ?? 1);
+        psTabExec($conn, 'UPDATE pos_tab_seq SET next_no = next_no + 1 WHERE company_name = ?', 's', [$ctx['company']]);
+        $tabNo = 'TAB-' . str_pad((string)$n, 4, '0', STR_PAD_LEFT);
+    }
     $cust = (int)($in['customer_master_id'] ?? 0) ?: null;
     $custName = mb_substr(trim((string)($in['customer_name'] ?? '')), 0, 250);
     $waiter = mb_substr(trim((string)($in['waiter'] ?? $ctx['user'])), 0, 250);
     $notes = mb_substr(trim((string)($in['notes'] ?? '')), 0, 250);
-    $now = date('Y-m-d H:i:s');
+    $now = $trusted && !empty($in['opened_at']) ? (string)$in['opened_at'] : date('Y-m-d H:i:s');
     $tid = $tableId > 0 ? $tableId : null;
     if (!psTabExec($conn, 'INSERT INTO pos_tabs (uuid, tab_no, company_name, branch, table_id, customer_master_id, customer_name, waiter, currency, status, holder, notes, opened_by, opened_at, updated_at)
             VALUES (?,?,?,?,?,?,?,?,?,\'OPEN\',?,?,?,?,?)', 'ssssiissssssss',
@@ -675,7 +690,7 @@ function psTabOpen(mysqli $conn, array $ctx, array $in): array
         return psTabFail($conn, true, 'The tab could not be opened.');
     }
     $tabId = (int)mysqli_insert_id($conn);
-    $res = ['ok' => true, 'tab_uuid' => $uuid, 'tab_no' => $tabNo];
+    $res = ['ok' => true, 'tab_uuid' => $uuid, 'tab_no' => $tabNo] + ($tableConflict !== '' ? ['table_conflict' => $tableConflict] : []);
     if (!psTabEvent($conn, $ctx, $uuid, $tabId, 'OPEN', ['table_id' => $tid, 'customer' => $custName, 'currency' => $currency, 'holder' => $ctx['holder']], null, $res)
         || !mysqli_commit($conn)) {
         return psTabFail($conn, true, 'The tab could not be opened.');
@@ -720,7 +735,16 @@ function psTabAddItems(mysqli $conn, array $ctx, string $tabUuid, string $action
         }
         $cart[] = $c;
     }
-    $priced = psTabPriceLines($conn, $ctx + ['branch' => $tab['branch']], (string)$tab['currency'], $cart);
+    $tillPrices = [];
+    if (!empty($ctx['trusted'])) {
+        // A till prices offline from its last sync: keep the price it charged (like a till sale).
+        foreach ($items as $i => $it) {
+            if (isset($it['unit_price']) && ($uc = psDecimalCents((string)$it['unit_price'])) !== null && $uc >= 0) {
+                $tillPrices['#' . $i] = ['unit_cents' => $uc, 'currency' => (string)$tab['currency'], 'max_milli' => PHP_INT_MAX];
+            }
+        }
+    }
+    $priced = psTabPriceLines($conn, $ctx + ['branch' => $tab['branch']], (string)$tab['currency'], $cart, $tillPrices);
     if (empty($priced['ok'])) {
         return psTabFail($conn, true, (string)$priced['error']);
     }
@@ -740,7 +764,7 @@ function psTabAddItems(mysqli $conn, array $ctx, string $tabUuid, string $action
             }
         }
     }
-    if (function_exists('psGuardSaleStock')) {
+    if (empty($ctx['trusted']) && function_exists('psGuardSaleStock')) {
         $guard = psGuardSaleStock($conn, array_merge($held, $priced['lines']), (string)$tab['branch']);
         if (empty($guard['ok'])) {
             return psTabFail($conn, true, (string)$guard['error'] . ($held ? ' (open tabs already hold some of it)' : ''), ['stock' => true]);
@@ -901,7 +925,7 @@ function psTabReceivePayment(mysqli $conn, array $ctx, string $tabUuid, array $i
     if ($apply === null || $apply < 0) {
         return psTabFail($conn, true, 'Enter the amount towards the bill.');
     }
-    if ($apply > $balance) {
+    if ($apply > $balance && empty($ctx['trusted'])) {
         return psTabFail($conn, true, 'That is more than the balance of ' . psFxFormat($conn, psMoneyFromCents($balance), $tabCur) . '. Enter the extra as a tip, or give change in cash.');
     }
     $tip = 0;
@@ -1498,4 +1522,111 @@ function psTabSlipText(mysqli $conn, array $ctx, string $tabUuid, string $paymen
     }
     $t .= 'Balance : ' . $m((int)$loaded['totals']['balance_cents'], $tc) . "\n" . ($p['status'] === 'REVERSED' ? "*** REVERSED ***\n" : '') . "\n";
     return ['ok' => true, 'text' => $t];
+}
+
+/* ================================================================== desktop tills (offline) */
+
+/**
+ * A till settled the tab offline with its own fiscal sale (already synced: $invoice). Mark exactly the lines and
+ * payments the till sold as settled and close the tab. Lines / payments the till never saw (added on the web
+ * meanwhile) stay on the tab, which then stays open for them. Idempotent on $actionUuid. Holder only.
+ * Returns retry => true when a line or payment the till sold has not reached the server yet.
+ */
+function psTabSettleFromTill(mysqli $conn, array $ctx, string $tabUuid, string $actionUuid, string $invoice, array $lineUuids, array $payUuids, int $totalCents, int $tipCents): array
+{
+    if (!psTabsEnsureSchema($conn) || !psTabValidUuid($actionUuid)) {
+        return ['ok' => false, 'error' => 'The settlement id is not valid.'];
+    }
+    if ($seen = psTabSeen($conn, strtolower($actionUuid))) {
+        return $seen;
+    }
+    if (!mysqli_begin_transaction($conn)) {
+        return ['ok' => false, 'error' => 'The tab could not be settled.', 'retry' => true];
+    }
+    $tab = psTabLock($conn, $ctx, $tabUuid);
+    if ($tab === null) {
+        return psTabFail($conn, true, 'That tab is not on the server yet.', ['retry' => true]);
+    }
+    if (!in_array($tab['status'], psTabOpenStatuses(), true)) {
+        return psTabFail($conn, true, 'Tab ' . $tab['tab_no'] . ' was already ' . strtolower($tab['status']) . ' on the server when the till settled it as sale ' . $invoice . '.');
+    }
+    if (!psTabIsHolder($ctx, $tab)) {
+        return psTabFail($conn, true, 'Tab ' . $tab['tab_no'] . ' was taken over by ' . psTabHolderLabel((string)$tab['holder']) . ' before the till settled it as sale ' . $invoice . '.', ['not_holder' => true]);
+    }
+    $ids = static function (string $table, array $uuids) use ($conn, $tab): ?array {
+        $uuids = array_values(array_unique(array_map('strtolower', array_filter($uuids, 'psTabValidUuid'))));
+        if (!$uuids) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($uuids), '?'));
+        $rows = psTabAll($conn, "SELECT id FROM $table WHERE tab_id = ? AND settlement_id IS NULL AND uuid IN ($in)", 'i' . str_repeat('s', count($uuids)), array_merge([(int)$tab['id']], $uuids));
+        return count($rows) === count($uuids) ? array_map('intval', array_column($rows, 'id')) : null;
+    };
+    $lineIds = $ids('pos_tab_lines', $lineUuids);
+    $payIds = $ids('pos_tab_payments', $payUuids);
+    if ($lineIds === null || $payIds === null || !$lineIds) {
+        return psTabFail($conn, true, 'Waiting for the tab\'s items and payments to sync.', ['retry' => true]);
+    }
+    if (!psTabExec($conn, 'INSERT INTO pos_tab_settlements (tab_id, settle_uuid, invoice_number, source, settled_by, settled_at, total_cents, tip_cents) VALUES (?,?,?,?,?,NOW(),?,?)',
+        'issssii', [(int)$tab['id'], strtolower($actionUuid), $invoice, (string)$ctx['source'], (string)$ctx['user'], $totalCents, $tipCents])) {
+        return psTabFail($conn, true, 'The tab could not be settled.', ['retry' => true]);
+    }
+    $sid = (int)mysqli_insert_id($conn);
+    mysqli_query($conn, "UPDATE pos_tab_lines SET settlement_id = $sid WHERE id IN (" . implode(',', $lineIds) . ')');
+    if ($payIds) {
+        mysqli_query($conn, "UPDATE pos_tab_payments SET settlement_id = $sid WHERE id IN (" . implode(',', $payIds) . ')');
+    }
+    $left = psTabOne($conn, "SELECT COUNT(*) AS n FROM pos_tab_lines WHERE tab_id = ? AND status = 'ACTIVE' AND settlement_id IS NULL", 'i', [(int)$tab['id']]);
+    $res = ['ok' => true, 'invoice_number' => $invoice];
+    if ((int)($left['n'] ?? 0) === 0) {
+        psTabExec($conn, "UPDATE pos_tabs SET status = 'CLOSED', closed_by = ?, closed_at = NOW(), discount_cents = 0, discount_reason = '', version = version + 1, updated_at = NOW() WHERE id = ?",
+            'si', [(string)$ctx['user'], (int)$tab['id']]);
+    } else {
+        // Items added elsewhere while the till was offline: they stay open on the tab.
+        psTabExec($conn, "UPDATE pos_tabs SET discount_cents = 0, discount_reason = '' WHERE id = ?", 'i', [(int)$tab['id']]);
+        psTabRefreshStatus($conn, (int)$tab['id']);
+        $res['left_open'] = (int)$left['n'];
+    }
+    if (!psTabEvent($conn, $ctx, strtolower($actionUuid), (int)$tab['id'], 'SETTLE', ['invoice' => $invoice, 'total_cents' => $totalCents, 'tip_cents' => $tipCents, 'source' => $ctx['source']], null, $res)
+        || !mysqli_commit($conn)) {
+        return psTabFail($conn, true, 'The tab could not be settled.', ['retry' => true]);
+    }
+    return $res;
+}
+
+/** What a till downloads: the switch, the branch's tables, staff for waiters, and the open tabs with their lines and payments. */
+function psTabTillSeed(mysqli $conn, string $company, string $branch): array
+{
+    $on = psTabsEnabled($conn, $company);
+    if (!$on || !psTabsEnsureSchema($conn)) {
+        return ['enabled' => $on, 'tables' => [], 'waiters' => [], 'open' => []];
+    }
+    $ctx = ['company' => $company, 'branch' => $branch, 'level' => '', 'user' => '', 'holder' => '', 'source' => 'SEED'];
+    $tabs = [];
+    foreach (psTabList($conn, $ctx) as $t) {
+        $id = (int)$t['id'];
+        $tabs[] = [
+            'uuid' => $t['uuid'], 'tab_no' => $t['tab_no'], 'status' => $t['status'], 'currency' => $t['currency'], 'holder' => $t['holder'],
+            'table_id' => $t['table_id'] !== null ? (int)$t['table_id'] : 0, 'customer_name' => $t['customer_name'], 'waiter' => $t['waiter'],
+            'opened_by' => $t['opened_by'], 'opened_at' => $t['opened_at'], 'discount' => psMoneyFromCents((int)$t['discount_cents']),
+            'discount_reason' => (string)$t['discount_reason'], 'version' => (int)$t['version'],
+            'lines' => array_map(static fn($l) => ['uuid' => $l['uuid'], 'product_id' => (string)$l['product_id'], 'product' => $l['product'],
+                'pack_id' => (int)$l['pack_id'], 'sell_unit' => (string)$l['sell_unit'], 'quantity' => (string)$l['quantity'],
+                'unit_price' => psMoneyFromCents((int)$l['unit_cents']), 'line_total' => psMoneyFromCents((int)$l['line_cents']), 'status' => $l['status'],
+                'void_reason' => (string)$l['void_reason'], 'round' => (int)$l['round_no'], 'added_by' => $l['added_by'], 'added_at' => $l['added_at']],
+                psTabAll($conn, 'SELECT * FROM pos_tab_lines WHERE tab_id = ? AND settlement_id IS NULL ORDER BY id', 'i', [$id])),
+            'payments' => array_map(static fn($p) => ['uuid' => $p['uuid'], 'slip_no' => $p['slip_no'], 'method' => $p['method'], 'currency' => $p['currency'],
+                'amount' => psMoneyFromCents((int)$p['amount_cents']), 'change' => psMoneyFromCents((int)$p['change_cents']),
+                'apply' => psMoneyFromCents((int)$p['apply_cents']), 'tip' => psMoneyFromCents((int)$p['tip_cents']), 'tip_waiter' => (string)$p['tip_waiter'],
+                'reference' => (string)$p['reference'], 'received_by' => $p['received_by'], 'received_at' => $p['received_at'], 'status' => $p['status']],
+                psTabAll($conn, 'SELECT * FROM pos_tab_payments WHERE tab_id = ? AND settlement_id IS NULL ORDER BY id', 'i', [$id])),
+        ];
+    }
+    return [
+        'enabled' => true,
+        'tables' => array_map(static fn($t) => ['id' => (int)$t['id'], 'no' => (string)$t['table_no'], 'name' => (string)$t['name'], 'sort' => (int)$t['sort_order']],
+            psTabTables($conn, $company, $branch)),
+        'waiters' => psTabWaiters($conn, $company, $branch),
+        'open' => $tabs,
+    ];
 }

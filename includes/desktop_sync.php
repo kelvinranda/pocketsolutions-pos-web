@@ -46,6 +46,7 @@ function psDtIssueKinds(): array
         'FX_RATE' => 'Sold at a different exchange rate than the server',
         'FX_CURRENCY' => 'Sold in a currency no longer enabled',
         'PAYMENT_DIFF' => 'Split payment change differs from the server',
+        'TAB' => 'Restaurant tab changed on the server while the till was offline',
         'REJECTED' => 'Event rejected — needs attention',
     ];
 }
@@ -681,7 +682,95 @@ function psDtSeed(mysqli $conn, array $till): array
     require_once __DIR__ . '/cash_controls.php';
     $data['allow_negative_stock'] = psCompanyAllowsNegativeStock($conn, $company); // 2026-10-18: per company
     $data['fx'] = psDtFxPayload($conn, $company); // 2026-10-20: currencies + current / future rates for offline selling
+    // 2026-12-05: restaurant tabs — switch, tables, waiters and the branch's open tabs (works offline from this copy).
+    require_once __DIR__ . '/tabs.php';
+    $data['tabs'] = psTabTillSeed($conn, $company, $branch) + ['holder' => 'TILL:' . (int)$till['id']];
     return $data;
+}
+
+/**
+ * 2026-12-05: one tab action from a till (offline-first). Each carries its own id; the till's prices and payments are
+ * kept ("trusted"). Status retry = waiting for something it depends on (its tab, session or sale) to sync.
+ */
+function psDtPushTab(mysqli $conn, array $till, array $ev, string $uuid, string $type): array
+{
+    require_once __DIR__ . '/tabs.php';
+    if (!psTabsEnsureSchema($conn)) {
+        return ['status' => 'retry', 'error' => 'Tabs are not available on the server.'];
+    }
+    $by = trim((string)($ev['by'] ?? $ev['cashier_email'] ?? ''));
+    $user = psDtCashier($conn, $till, $by);
+    if ($user === null) {
+        return ['status' => 'rejected', 'error' => 'Tab action by ' . $by . ' who is not a user of this company.'];
+    }
+    $sessionId = 0;
+    if (in_array($type, ['tab_pay', 'tab_reverse'], true)) {
+        $sid = psDtSessionId($conn, $till, $ev['session_uuid'] ?? '');
+        if ($sid === null) {
+            return ['status' => 'retry', 'error' => 'Waiting for its till session to sync.'];
+        }
+        $sessionId = $sid;
+    }
+    $ctx = ['company' => (string)$till['company_name'], 'branch' => (string)$till['branch'], 'user' => (string)$user['email'],
+        'level' => (string)$user['level'], 'holder' => 'TILL:' . (int)$till['id'], 'till_session_id' => $sessionId,
+        'source' => 'TILL:' . (string)$till['till_code'], 'trusted' => true];
+    $tab = strtolower(trim((string)($ev['tab_uuid'] ?? '')));
+    $s = static fn(string $k): string => trim((string)($ev[$k] ?? ''));
+    switch ($type) {
+        case 'tab_open':
+            $at = psDtTime($ev['opened_at'] ?? '');
+            $r = psTabOpen($conn, $ctx, ['uuid' => $uuid, 'tab_no' => $s('tab_no'), 'table_id' => (int)($ev['table_id'] ?? 0), 'customer_name' => $s('customer_name'),
+                'waiter' => $s('waiter') !== '' ? $s('waiter') : $ctx['user'], 'currency' => $s('currency'), 'notes' => $s('notes'), 'opened_at' => $at]);
+            $issue = (string)($r['table_conflict'] ?? '');
+            break;
+        case 'tab_add':
+            $r = psTabAddItems($conn, $ctx, $tab, $uuid, is_array($ev['items'] ?? null) ? $ev['items'] : []);
+            break;
+        case 'tab_void':
+            $r = psTabVoidLine($conn, $ctx, $tab, $uuid, $s('line_uuid'), $s('reason'));
+            break;
+        case 'tab_discount':
+            $r = psTabSetDiscount($conn, $ctx, $tab, $uuid, $s('amount'), $s('reason'));
+            break;
+        case 'tab_pay':
+            $r = psTabReceivePayment($conn, $ctx, $tab, ['uuid' => $uuid, 'method' => $s('method'), 'currency' => $s('currency'), 'amount' => $s('amount'),
+                'apply' => $s('apply'), 'tip' => $s('tip'), 'tip_waiter' => $s('tip_waiter'), 'reference' => $s('reference')]);
+            break;
+        case 'tab_reverse':
+            $r = psTabReversePayment($conn, $ctx, $tab, $uuid, $s('payment_uuid'), $s('reason'));
+            break;
+        case 'tab_transfer':
+            $r = psTabTransfer($conn, $ctx, $tab, $uuid, (int)($ev['table_id'] ?? 0));
+            break;
+        case 'tab_cancel':
+            $r = psTabCancel($conn, $ctx, $tab, $uuid, $s('reason'));
+            break;
+        case 'tab_takeover':
+            $r = psTabTakeOver($conn, $ctx, $tab, $uuid);
+            break;
+        case 'tab_settle':
+            $sale = psDtMapGet($conn, strtolower($s('sale_uuid')));
+            if (!$sale || $sale['kind'] !== 'sale' || (int)$sale['till_id'] !== (int)$till['id']) {
+                return ['status' => 'retry', 'error' => 'Waiting for the tab\'s sale to sync.'];
+            }
+            $r = psTabSettleFromTill($conn, $ctx, $tab, $uuid, (string)$sale['server_ref'], is_array($ev['line_uuids'] ?? null) ? $ev['line_uuids'] : [],
+                is_array($ev['payment_uuids'] ?? null) ? $ev['payment_uuids'] : [], (int)psDecimalCents($s('total') ?: '0'), (int)psDecimalCents($s('tips') ?: '0'));
+            if (!empty($r['left_open'])) {
+                $issue = 'Tab settled as sale ' . $sale['server_ref'] . ' on the till; ' . (int)$r['left_open'] . ' item(s) added elsewhere meanwhile are still open on the tab.';
+            }
+            break;
+        default:
+            return ['status' => 'rejected', 'error' => 'Unknown tab action.'];
+    }
+    if (!empty($r['ok'])) {
+        return ['status' => 'ok', 'server_ref' => (string)($r['tab_no'] ?? $r['invoice_number'] ?? $r['slip_no'] ?? ''), 'issue' => $issue ?? ''] + array_intersect_key($r, ['tab_no' => 1, 'slip_no' => 1]);
+    }
+    $err = (string)($r['error'] ?? 'The tab action failed.');
+    // Not there yet (its tab_open is behind it): try again later. Anything else needs a person.
+    if (!empty($r['retry']) || $err === 'That tab was not found.' || str_starts_with($err, 'That tab is not on the server')) {
+        return ['status' => 'retry', 'error' => $err];
+    }
+    return ['status' => 'rejected', 'error' => $err];
 }
 
 // ---------------------------------------------------------------- push
@@ -831,6 +920,23 @@ function psDtProcessEvent(mysqli $conn, array $till, array $ev): array
         'quotation_save' => 'psDtPushQuotationSave',
         'quotation_cancel' => 'psDtPushQuotationCancel',
     ];
+    if (strncmp($type, 'tab_', 4) === 0) {
+        // 2026-12-05: restaurant tabs from a till. Each tab action is idempotent on its own id and runs in its own
+        // transaction (includes/tabs.php), so it is not wrapped here; the sync map is written after it.
+        $r = psDtPushTab($conn, $till, $ev, $uuid, $type);
+        $r['client_uuid'] = $uuid;
+        if ($r['status'] === 'ok') {
+            if (!psDtMapPut($conn, $uuid, (int)$till['id'], $type, (string)($r['server_ref'] ?? ''), null, $r) && mysqli_errno($conn) !== 1062) {
+                return ['client_uuid' => $uuid, 'status' => 'retry', 'error' => 'Could not record the sync.'];
+            }
+            if (!empty($r['issue'])) {
+                psDtIssue($conn, $till, 'TAB', ['client_uuid' => $uuid, 'detail' => (string)$r['issue']]);
+            }
+        } elseif ($r['status'] === 'rejected' && !psDtHasOpenIssue($conn, $uuid, 'REJECTED')) {
+            psDtIssue($conn, $till, 'REJECTED', ['client_uuid' => $uuid, 'detail' => 'Tab: ' . ($r['error'] ?? '')]);
+        }
+        return $r;
+    }
     if (!isset($handlers[$type])) {
         return ['client_uuid' => $uuid, 'status' => 'rejected', 'error' => 'Unknown event type.'];
     }
@@ -1681,7 +1787,11 @@ function psDtPushSale(mysqli $conn, array $till, array $ev, string $uuid, array 
             return ['status' => 'retry', 'error' => 'Account ledger could not be posted: ' . ($ledger['error'] ?? '')];
         }
     }
-    if ($tenderEval !== null) {
+    // 2026-12-05: a tab's final sale — its cash went into the drawer as each tab payment was taken (tab_pay).
+    $isTabSale = psDtValidUuid($ev['tab_uuid'] ?? null);
+    if ($isTabSale) {
+        // nothing to post
+    } elseif ($tenderEval !== null) {
         // 2026-11-05: cash per drawer currency (cash paid in it minus change given in it)
         if (psTenderCashByCurrency($tenderEval)) {
             $cash = psCashMovementPostSaleTenders($conn, $sessionId, $branch, $invStr, $email !== '' ? $email : 'desktop', $tenderEval,
