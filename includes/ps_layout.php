@@ -231,6 +231,7 @@ if (!function_exists('ps_session')) {
         $all = [
             ['ajax_pos.php', 'Web POS', 'cart', 'Sell'],
             ['all_receipts.php', 'Receipts', 'receipt', 'Sell'],
+            ['tabs.php', 'Tabs & Tables', 'receipt', 'Sell'],
             ['refund.php', 'Refunds', 'receipt', 'Sell'],
             ['quotations.php', 'Quotations', 'receipt', 'Sell'],
             ['zimra_day.php', 'ZIMRA Fiscal Day', 'receipt', 'Sell'],
@@ -469,6 +470,10 @@ if (!function_exists('ps_session')) {
         // 2026-11-03: each section is a dropdown; the section of the open page starts open (ps-theme.js remembers the rest).
         $sections = [];
         foreach (ps_nav_items() as $item) {
+            // 2026-12-04: Tabs & Tables only for companies that use tabs (set when tabs.php / the POS read the switch).
+            if ($item[0] === 'tabs.php' && empty($_SESSION['ps_tabs_on'])) {
+                continue;
+            }
             $sections[(string)($item[3] ?? '')][] = $item;
         }
         $chev = '<svg class="ps-nav-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';

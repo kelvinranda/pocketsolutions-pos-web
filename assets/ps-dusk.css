@@ -1409,3 +1409,37 @@ body.ps-app .ps-sst-pages { display: flex; gap: 12px; align-items: center; justi
 body.ps-app .ps-sst-status { font-weight: 600; white-space: nowrap; }
 body.ps-app .ps-sst-cancelled { color: var(--ps-danger, #e5484d); }
 body.ps-app .ps-sst-refunded, body.ps-app .ps-sst-partly-refunded { color: #d4a017; }
+
+/* 2026-12-04: restaurant / bar tabs (tabs.php) */
+body.ps-app .tb-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+body.ps-app .tb-bar .ps-input { max-width: 320px; }
+body.ps-app .tb-closed { display: inline-flex; gap: 6px; align-items: center; }
+body.ps-app .tb-h2 { font-size: 16px; margin: 18px 0 8px; }
+body.ps-app .tb-h3 { font-size: 13px; margin: 12px 0 6px; color: var(--ps-muted); text-transform: uppercase; letter-spacing: .04em; }
+body.ps-app .tb-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+html[data-theme] body.ps-app .tb-table { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; border-radius: 12px; border: 1px solid var(--ps-line);
+  background: var(--ps-card); color: var(--ps-text); cursor: pointer; text-align: left; min-height: 86px; }
+html[data-theme] body.ps-app .tb-table:hover, html[data-theme] body.ps-app .tb-table:focus-visible { border-color: var(--ps-green, #2fce74); }
+html[data-theme] body.ps-app .tb-table.is-busy { border-color: #d4a017; background: rgba(245, 180, 0, .08); }
+body.ps-app .tb-table-no { font-size: 20px; font-weight: 700; }
+body.ps-app .tb-table-name { font-size: 12px; color: var(--ps-muted); }
+body.ps-app .tb-table-state { font-size: 12px; margin-top: auto; }
+body.ps-app .tb-click { cursor: pointer; }
+body.ps-app .tb-panel { width: min(980px, 96vw); max-height: 92vh; }
+body.ps-app .tb-panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+body.ps-app .tb-panel-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 18px; overflow: auto; }
+body.ps-app .tb-panel-body > * { min-width: 0; }
+@media (max-width: 900px) { body.ps-app .tb-panel-body { grid-template-columns: 1fr; } }
+body.ps-app .tb-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+body.ps-app .tb-void { opacity: .55; text-decoration: line-through; }
+body.ps-app .tb-totals { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 8px 0; }
+body.ps-app .tb-totals dd { margin: 0; text-align: right; }
+body.ps-app .tb-strong { font-weight: 700; font-size: 15px; }
+body.ps-app .tb-pays { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+body.ps-app .tb-pay { display: grid; gap: 8px; margin-top: 10px; }
+body.ps-app .tb-pay label { display: grid; gap: 4px; font-size: 13px; }
+body.ps-app .tb-pay [hidden] { display: none; }
+body.ps-app .tb-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+body.ps-app .tb-tip { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+html[data-theme] body.ps-app .tb-tip .is-on { background: var(--ps-primary, #f5b400); color: #111; }
+body.ps-app .tb-tip .ps-input { max-width: 120px; }

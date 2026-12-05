@@ -120,7 +120,7 @@ $money = static function ($v) use ($conn, $saleCur) {
 };
 $money(0); // loads the currency list before the connection closes
 $fxRateLine = ($saleCur !== $fxSnap['base'] && $fxSnap['rate'] !== '') ? psFxRateLabel($fxSnap['base'], $saleCur, $fxSnap['rate']) : '';
-mysqli_close($conn);
+// The connection stays open until the end: the split-payment lines below still read from it.
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -301,3 +301,4 @@ mysqli_close($conn);
     </div>
 </body>
 </html>
+<?php mysqli_close($conn); ?>

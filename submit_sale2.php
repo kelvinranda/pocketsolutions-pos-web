@@ -115,7 +115,12 @@ function psGuardSaleStock(mysqli $conn, array $lines, string $branch): array
     return ['ok' => true];
 }
 
-function psCompleteSale(mysqli $conn, array $post): array
+/**
+ * @param array|null $tab 2026-12-04 restaurant tabs (includes/tabs.php psTabSettle, server-side only): settle_uuid,
+ *   price_overrides (one snapshot price per line), discount_cents, tender_eval (the tab's payments, already received —
+ *   no cash is posted again), receipt_head / receipt_tail, finalize(conn, invoice): bool run inside the sale's transaction.
+ */
+function psCompleteSale(mysqli $conn, array $post, ?array $tab = null): array
 {
     mysqli_report(MYSQLI_REPORT_OFF);
 
@@ -161,14 +166,17 @@ function psCompleteSale(mysqli $conn, array $post): array
     // Customer confirmation (2026-10-24): the till sends the fingerprint of the order the customer approved.
     // If the cart (or the till currency) changed after the review, the sale is refused so the new order is reviewed.
     // The web till always sends it (psSaleRequireReview); library callers (CLI tests, imports) may omit it.
-    $reviewPosted = trim((string)($post['review_fingerprint'] ?? ''));
+    $reviewPosted = $tab !== null ? '' : trim((string)($post['review_fingerprint'] ?? ''));
     $redeemPoints = trim((string)($post['loyalty_redeem_points'] ?? ''));
     if ($redeemPoints !== '' && !preg_match('/^\d{1,9}$/', $redeemPoints)) {
         return ['success' => false, 'error' => 'Enter the number of loyalty points to use as a whole number.'];
     }
     $redeemPoints = (int)$redeemPoints;
     $expectedReview = psSaleReviewFingerprint($cart, (string)($post['currency'] ?? ''), $post['customer_master_id'] ?? '', $post['quotation_id'] ?? 0, $redeemPoints);
-    if ($reviewPosted === '' && !empty($post['_require_review'])) {
+    if ($tab !== null && $redeemPoints > 0) {
+        return ['success' => false, 'error' => 'Loyalty points cannot be used on a tab.'];
+    }
+    if ($tab === null && $reviewPosted === '' && !empty($post['_require_review'])) {
         return ['success' => false, 'error' => 'Show the ticket to the customer and confirm it before completing the sale.', 'review_required' => true];
     }
     if ($reviewPosted !== '' && !hash_equals($expectedReview, $reviewPosted)) {
@@ -210,11 +218,15 @@ function psCompleteSale(mysqli $conn, array $post): array
     }
     $saleCurrency = (string)$fxCheck['code'];
 
-    $tokenCheck = psSaleTokenCheck($post['payment_token'] ?? '');
-    if (!$tokenCheck['ok']) {
-        return ['success' => false, 'error' => $tokenCheck['error']];
+    if ($tab !== null) {
+        $paymentToken = 'TAB-' . (string)$tab['settle_uuid']; // one settlement = one payment-token family (idempotent)
+    } else {
+        $tokenCheck = psSaleTokenCheck($post['payment_token'] ?? '');
+        if (!$tokenCheck['ok']) {
+            return ['success' => false, 'error' => $tokenCheck['error']];
+        }
+        $paymentToken = (string)$tokenCheck['token'];
     }
-    $paymentToken = (string)$tokenCheck['token'];
 
     // 2026-10-31: ZIMRA tables are checked HERE, before the transaction. Their CREATE TABLE inside the transaction made MySQL
     // commit the half-saved sale (header, lines, payment), so a ZIMRA refusal could not be rolled back and every retry
@@ -299,7 +311,10 @@ function psCompleteSale(mysqli $conn, array $post): array
             $overrides[$k]['currency'] = $quoteCur;
         }
     }
-    $cartSale = psBuildSaleLines($conn, $cart, $branch, $company, null, $overrides, $fxSnap);
+    if ($tab !== null) {
+        $overrides = (array)($tab['price_overrides'] ?? []); // the prices the customer was billed
+    }
+    $cartSale = psBuildSaleLines($conn, $cart, $branch, $company, null, $overrides, $fxSnap, $tab !== null ? (int)($tab['discount_cents'] ?? 0) : 0);
     if (!$cartSale['ok']) {
         return psSaleAbort($conn, true, $cartSale['error']);
     }
@@ -326,7 +341,8 @@ function psCompleteSale(mysqli $conn, array $post): array
     }
 
     // 2026-11-05 split payment / split currency: a list of tenders (old single fields still work as one tender).
-    $tenderEval = psEvaluateTenders(
+    // 2026-12-04 tabs: the payments were taken (and checked) on the tab; the total check below still applies.
+    $tenderEval = $tab !== null ? (array)$tab['tender_eval'] : psEvaluateTenders(
         $conn,
         $company,
         $saleCurrency,
@@ -338,14 +354,16 @@ function psCompleteSale(mysqli $conn, array $post): array
     if (empty($tenderEval['ok'])) {
         return psSaleAbort($conn, true, (string)$tenderEval['error']);
     }
-    // 2026-11-06: split currency is a company setting (Exchange Rates page); off = everything in the sale currency.
     require_once __DIR__ . '/includes/cash_controls.php';
-    if (!psCompanySplitCurrency($conn, $company) && ($splitCurErr = psSplitCurrencyViolation($tenderEval, $saleCurrency)) !== '') {
-        return psSaleAbort($conn, true, $splitCurErr);
-    }
-    // 2026-11-06: split payment is a company setting too; off = one payment per sale.
-    if (count((array)$tenderEval['tenders']) > 1 && !psCompanySplitPayment($conn, $company)) {
-        return psSaleAbort($conn, true, 'Paying one sale several ways is turned off for this company. Take one payment.');
+    if ($tab === null) {
+        // 2026-11-06: split currency is a company setting (Exchange Rates page); off = everything in the sale currency.
+        if (!psCompanySplitCurrency($conn, $company) && ($splitCurErr = psSplitCurrencyViolation($tenderEval, $saleCurrency)) !== '') {
+            return psSaleAbort($conn, true, $splitCurErr);
+        }
+        // 2026-11-06: split payment is a company setting too; off = one payment per sale.
+        if (count((array)$tenderEval['tenders']) > 1 && !psCompanySplitPayment($conn, $company)) {
+            return psSaleAbort($conn, true, 'Paying one sale several ways is turned off for this company. Take one payment.');
+        }
     }
     $firstTender = $tenderEval['tenders'][0];
     $changeSaleCents = (int)($tenderEval['change']['sale_cents'] ?? 0);
@@ -364,7 +382,9 @@ function psCompleteSale(mysqli $conn, array $post): array
         'is_credit' => !empty($tenderEval['is_credit']),
     ];
     if (((int)$payment['amount_cents'] - (int)$payment['change_cents']) !== (int)$cartSale['total_cents']) {
-        return psSaleAbort($conn, true, 'Payment could not be completed. Please try again.');
+        return psSaleAbort($conn, true, $tab !== null
+            ? 'The bill changed (prices or tax). Open the tab again and check the balance.'
+            : 'Payment could not be completed. Please try again.');
     }
 
     // Only customer_master_id — never treat legacy customer_id / name / code as identity.
@@ -612,7 +632,8 @@ function psCompleteSale(mysqli $conn, array $post): array
 
     // Phase 7.1 — cash ledger only for CASH tenders. CARD / ECOCASH / BANK_TRANSFER / CREDIT / OTHER do not move cash.
     // 2026-11-05: per currency drawer — cash tendered in it minus change given in it (psCashMovementPostSaleTenders).
-    if (psTenderCashByCurrency($tenderEval)) {
+    // 2026-12-04 tabs: the cash went into the drawers when each tab payment was taken — not again here.
+    if ($tab === null && psTenderCashByCurrency($tenderEval)) {
         $cashPost = psCashMovementPostSaleTenders(
             $conn,
             $tillSessionId,
@@ -669,6 +690,9 @@ function psCompleteSale(mysqli $conn, array $post): array
     $receipt .= $orderNo !== '' ? psOrderNumberReceiptBlock($orderNo) : "--------------------------------\n";
     $receipt .= psDineOptionReceiptLine($dineOption);
     $receipt .= "Invoice : $invoiceNumber\n";
+    if ($tab !== null) {
+        $receipt .= (string)($tab['receipt_head'] ?? '');
+    }
     $receipt .= 'Customer: ' . $customer['name'] . "\n";
     $receipt .= 'Cashier : ' . $cashierEmail . "\n";
     $receipt .= "Date    : $now\n";
@@ -718,6 +742,9 @@ function psCompleteSale(mysqli $conn, array $post): array
             $receipt .= 'Ref   : ' . $payment['reference'] . "\n";
         }
     }
+    if ($tab !== null) {
+        $receipt .= (string)($tab['receipt_tail'] ?? ''); // tips: shown, but not part of the sale or the fiscal receipt
+    }
     if ($zimraReceiptRow) {
         $receipt .= psZimraReceiptTextBlock(psZimraReceiptView($conn, $zimraReceiptRow));
     }
@@ -749,10 +776,17 @@ function psCompleteSale(mysqli $conn, array $post): array
         return psSaleAbort($conn, true, 'Quotation ' . $quote['quote_number'] . ' was used by another sale. Remove it and try again.');
     }
 
+    // 2026-12-04 tabs: close the tab in the same transaction (refused if the tab changed after it was priced).
+    if ($tab !== null && isset($tab['finalize']) && !($tab['finalize'])($conn, (string)$invoiceNumber)) {
+        return psSaleAbort($conn, true, 'The tab changed while it was being settled. Open it again and check the balance.');
+    }
+
     if (!mysqli_commit($conn)) {
         return psSaleAbort($conn, true, 'Payment could not be completed. Please try again.');
     }
-    psSaleTokenConsume();
+    if ($tab === null) {
+        psSaleTokenConsume();
+    }
 
     // Phase 17 — send to ZIMRA after commit (short timeout). Offline: stays PENDING; the worker resends.
     $zimraNote = '';

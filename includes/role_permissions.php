@@ -64,6 +64,11 @@ function psRolePermDefinitions(): array
         'refund_self' => ['Refund without approval', 'Approve and process their own refund requests. Without it, another supervisor, manager or admin must approve.',
             [0, 1, 1], []],
         'mobile_app' => ['Use the mobile app', 'Sign in to the Pockets POS phone app. Admins can always sign in.', [0, 0, 0], []],
+        // 2026-12-04: restaurant / bar tabs. Opening tabs, adding items and taking payments are for everyone who sells.
+        'tabs_manage' => ['Manage tabs', 'Void items on a tab, give a discount, reverse a tab payment or tip, and cancel a tab (a reason is always asked).',
+            [0, 1, 1], []],
+        'tabs_move' => ['Move and merge tabs', 'Move a tab to another table, merge two tabs, and set up the tables.', [0, 1, 1], []],
+        'tabs_reopen' => ['Reopen closed tabs', 'Reopen a settled tab to add more (its first sale stays as it is; a reason is asked).', [0, 0, 1], []],
     ];
 }
 

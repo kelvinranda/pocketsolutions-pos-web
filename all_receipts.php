@@ -83,6 +83,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['dine_option_m
     }
     $_POST = [];
 }
+// 2026-12-05: company switch — restaurant / bar tabs and tables (admin).
+require_once __DIR__ . '/includes/tabs.php';
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['restaurant_tabs_mode'])) {
+    if (!psCsrfValidate()) {
+        $settingError = 'Invalid security token. Reload and try again.';
+    } else {
+        $r = psTabsSetEnabled($conn, $_POST['restaurant_tabs_mode'] === '1', (string)($_SESSION['logger'] ?? ''));
+        if (!empty($r['ok'])) {
+            header('Location: all_receipts.php?slip_setting=1');
+            exit;
+        }
+        $settingError = (string)$r['error'];
+    }
+    $_POST = [];
+}
 // 2026-10-31: company switch — restaurant order numbers (admin).
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['order_numbers_mode'])) {
     if (!psCsrfValidate()) {
@@ -161,6 +176,7 @@ foreach ($receipts_data as $r0) {
     }
 }
 $dineOn = psDineOptionEnabled($conn);
+$tabsOn = psTabsEnabled($conn);
 $showDineCol = $dineOn;
 foreach ($receipts_data as $r0) {
     if (trim((string)($r0['dine_option'] ?? '')) !== '') {
@@ -220,7 +236,7 @@ $reprintCell = static function (array $row) use ($conn, $pickingOn, $h): string 
     <?php endif; ?>
     <?php if ($isAdmin): ?>
     <details class="ps-card ps-receipt-settings"<?php echo (!empty($_GET['slip_setting']) || $settingError !== '') ? ' open' : ''; ?>>
-    <summary><strong>Receipt settings</strong> <span class="ps-muted">— picking slip, order numbers, Sit in / Take away, invoice logo</span></summary>
+    <summary><strong>Receipt settings</strong> <span class="ps-muted">— picking slip, order numbers, Sit in / Take away, restaurant tabs, invoice logo</span></summary>
     <form method="post" action="all_receipts.php" class="ps-card" style="padding:14px 16px;margin:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <?php echo psCsrfField(); ?>
         <div style="flex:1;min-width:260px">
@@ -253,6 +269,17 @@ $reprintCell = static function (array $row) use ($conn, $pickingOn, $h): string 
         </div>
         <input type="hidden" name="dine_option_mode" value="<?php echo $dineOn ? '0' : '1'; ?>">
         <button type="submit" class="ps-btn <?php echo $dineOn ? 'ps-btn-outline' : 'ps-btn-default'; ?>"><?php echo $dineOn ? 'Turn off' : 'Turn on'; ?></button>
+    </form>
+    <form method="post" action="all_receipts.php" class="ps-card" style="padding:14px 16px;margin:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <?php echo psCsrfField(); ?>
+        <div style="flex:1;min-width:260px">
+            <strong>Restaurant / bar tabs and tables:</strong> <?php echo $tabsOn ? 'On' : 'Off'; ?>
+            <div class="ps-field-hint">Adds <em>Tabs &amp; Tables</em> to the Sell menu: open a tab on a table or for a walk-in, add items over time, print a bill,
+                take part payments and tips, then finalise it into one sale and one receipt. Stock is taken when the tab is finalised.
+                Quick sales on the till work as before.</div>
+        </div>
+        <input type="hidden" name="restaurant_tabs_mode" value="<?php echo $tabsOn ? '0' : '1'; ?>">
+        <button type="submit" class="ps-btn <?php echo $tabsOn ? 'ps-btn-outline' : 'ps-btn-default'; ?>"><?php echo $tabsOn ? 'Turn off' : 'Turn on'; ?></button>
     </form>
     <form method="post" action="all_receipts.php" enctype="multipart/form-data" class="ps-card" style="padding:14px 16px;margin:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <?php echo psCsrfField(); ?>

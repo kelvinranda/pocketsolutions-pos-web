@@ -55,6 +55,8 @@ if (!function_exists('psPageAccessEnforce')) {
             'close_session.php',
             'set_branch.php',
             'all_receipts.php',
+            'tabs.php',                      // 2026-12-04: restaurant / bar tabs (permissions checked per action)
+            'tabs_api.php',
             'my_receipt.php',
             'receipt_print.php',
             'receipt_reprint_authorise.php', // 2026-10-24: supervisor approval for a reprint (JSON)

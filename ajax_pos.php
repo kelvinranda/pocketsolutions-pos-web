@@ -92,6 +92,18 @@ if ($posConn) {
     $posSplitPayment = psCompanySplitPayment($posConn); // 2026-11-06: company switch (Exchange Rates page)
     require_once __DIR__ . '/includes/dine_option.php';
     $posDineOn = psDineOptionEnabled($posConn); // 2026-11-13: Sit in / Take away (Receipts page switch)
+    // 2026-12-04: restaurant / bar tabs — "Add to tab" (a tab from Tabs & Tables → Add items arrives as ?tab=<id>).
+    require_once __DIR__ . '/includes/tabs.php';
+    $posTabsOn = psTabsEnabled($posConn);
+    $posTab = null;
+    if ($posTabsOn && psTabValidUuid((string)($_GET['tab'] ?? ''))) {
+        $tabLoaded = psTabLoad($posConn, psTabCtxWeb($posConn), (string)$_GET['tab']);
+        if (!empty($tabLoaded['ok']) && in_array($tabLoaded['tab']['status'], psTabOpenStatuses(), true)) {
+            $tl = $tabLoaded['tab'];
+            $posTab = ['uuid' => $tl['uuid'], 'tab_no' => $tl['tab_no'], 'currency' => $tl['currency'],
+                'table' => $tl['table_no'] ? 'Table ' . $tl['table_no'] . ($tl['table_name'] ? ' · ' . $tl['table_name'] : '') : 'Walk-in'];
+        }
+    }
     // 2026-10-20: currencies this company sells in, with the rate in force now (the sale re-checks it).
     require_once __DIR__ . '/includes/currency.php';
     if (psFxEnsureSchema($posConn)) {
@@ -364,6 +376,12 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
                 </div>
                 <div class="kicker order-cart-kicker">Cart</div>
             </div>
+            <?php if (!empty($posTab)): ?>
+            <div id="tabBanner" class="hint" style="margin:6px 0 8px;padding:8px 10px;border-radius:8px;background:rgba(245,180,0,.12);border:1px solid rgba(245,180,0,.4)">
+                Adding to <strong><?php echo htmlspecialchars($posTab['tab_no'] . ' · ' . $posTab['table'], ENT_QUOTES, 'UTF-8'); ?></strong> — pick the items, then press “Add to <?php echo htmlspecialchars($posTab['tab_no'], ENT_QUOTES, 'UTF-8'); ?>”.
+                <a href="tabs.php?tab=<?php echo rawurlencode($posTab['uuid']); ?>">Back to the tab</a>
+            </div>
+            <?php endif; ?>
             <div id="quoteBanner" class="hint" hidden style="margin:6px 0 8px;padding:8px 10px;border-radius:8px;background:rgba(23,138,67,.12);border:1px solid rgba(23,138,67,.35)"></div>
             <div class="order-lines" id="orderLines"></div>
             <div class="order-foot">
@@ -372,7 +390,12 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
                 <div class="total"><span>Total</span><span id="totalAmount">$0.00</span></div>
                 <div class="order-actions">
                     <button class="btn btn-gray" type="button" data-pay onclick="openTicket(false)" title="Show the customer the ticket">&#128065; View Ticket</button>
+                    <?php if (!empty($posTabsOn)): ?>
+                    <!-- 2026-12-04: "Place Order" did the same as Print / Submit; with tabs on it sends the cart to a tab instead. -->
+                    <button class="btn btn-yellow" type="button" data-pay onclick="addToTab()"><?php echo !empty($posTab) ? 'Add to ' . htmlspecialchars($posTab['tab_no'], ENT_QUOTES, 'UTF-8') : 'Add to tab'; ?></button>
+                    <?php else: ?>
                     <button class="btn btn-yellow" type="button" data-pay onclick="openPaymentScreen()">Place Order</button>
+                    <?php endif; ?>
                     <button class="btn btn-blue" type="button" data-pay onclick="openPaymentScreen()">Print / Submit</button>
                     <button class="btn btn-gray" type="button" id="discardCartBtn" onclick="openDiscardCart()">Clear cart</button>
                 </div>
@@ -1570,6 +1593,75 @@ const POS_SPLIT_CURRENCY = <?php echo ($posSplitCurrency ?? true) ? 'true' : 'fa
 const POS_SPLIT_PAYMENT = <?php echo ($posSplitPayment ?? true) ? 'true' : 'false'; ?>;
 // 2026-11-13: restaurants — Sit in / Take away must be chosen on every sale when the company has it on.
 const POS_DINE_ON = <?php echo !empty($posDineOn) ? 'true' : 'false'; ?>;
+// 2026-12-04: restaurant / bar tabs
+const POS_TAB = <?php echo json_encode($posTab ?? null, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+let tabSendId = null; // kept until the server confirms, so a retry after a dropped connection is not added twice
+function tabUid() {
+    return crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+}
+function tabNotice(msg) {
+    const n = document.getElementById('orderNotice');
+    if (n) { n.textContent = msg || ''; n.hidden = !msg; }
+}
+async function tabPost(data) {
+    try {
+        const res = await fetch('tabs_api.php', { method: 'POST', body: new URLSearchParams(data), credentials: 'same-origin' });
+        return await res.json();
+    } catch (e) {
+        return { ok: false, error: 'No connection. Press the button again — the items will not be added twice.', offline: true };
+    }
+}
+async function sendCartToTab(tabUuid) {
+    const lines = cartLines();
+    if (!lines.length) { tabNotice('Add items to the cart first.'); return; }
+    lines.forEach((l) => { if (!l.tabLineId) l.tabLineId = tabUid(); });
+    tabSendId = tabSendId || tabUid();
+    const items = lines.map((l) => ({ uuid: l.tabLineId, product_id: l.product_id, quantity: String(l.quantity), pack_id: Number(l.pack_id || 0) }));
+    const r = await tabPost({ action: 'add', tab: tabUuid, action_id: tabSendId, items: JSON.stringify(items) });
+    if (!r.ok) { if (!r.offline) tabSendId = null; tabNotice(r.error || 'The items could not be added.'); return; }
+    tabSendId = null;
+    cart = [];
+    renderCart();
+    location.href = 'tabs.php?tab=' + encodeURIComponent(tabUuid);
+}
+async function addToTab() {
+    tabNotice('');
+    if (!cartLines().length) { tabNotice('Add items to the cart first.'); return; }
+    if (POS_TAB) { sendCartToTab(POS_TAB.uuid); return; }
+    const r = await tabPost({ action: 'board' });
+    if (!r.ok) { tabNotice(r.error); return; }
+    let d = document.getElementById('tabPick');
+    if (!d) {
+        d = document.createElement('dialog');
+        d.className = 'ps-dialog';
+        d.id = 'tabPick';
+        document.body.appendChild(d);
+    }
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const open = r.tabs.filter((t) => ['OPEN', 'PARTIALLY_PAID', 'PAID'].includes(t.status));
+    const free = r.tables.filter((t) => t.state === 'AVAILABLE');
+    d.innerHTML = '<h2>Add to which tab?</h2>'
+        + (open.length ? '<div style="display:grid;gap:6px;margin:8px 0">' + open.map((t) => '<button type="button" class="btn btn-gray" data-tab="' + esc(t.uuid) + '">' + esc(t.tab_no) + ' · ' + esc(t.table) + (t.customer ? ' · ' + esc(t.customer) : '') + ' · ' + esc(t.balance_text) + '</button>').join('') + '</div>' : '<p class="hint">No open tabs.</p>')
+        + '<p class="hint">Or open a new tab:</p><div style="display:flex;gap:6px;flex-wrap:wrap">'
+        + free.map((t) => '<button type="button" class="btn btn-gray" data-new="' + t.id + '">Table ' + esc(t.no) + '</button>').join('')
+        + '<button type="button" class="btn btn-blue" data-new="0">Walk-in</button></div>'
+        + '<div style="margin-top:12px"><button type="button" class="btn btn-gray" data-close>Cancel</button></div>';
+    d.onclick = async (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.hasAttribute('data-close')) { d.close(); return; }
+        if (b.dataset.tab) { d.close(); sendCartToTab(b.dataset.tab); return; }
+        if (b.dataset.new !== undefined) {
+            b.disabled = true;
+            const o = await tabPost({ action: 'open', action_id: tabUid(), table_id: b.dataset.new, currency: posCur });
+            b.disabled = false;
+            if (!o.ok) { tabNotice(o.error); d.close(); return; }
+            d.close();
+            sendCartToTab(o.tab_uuid);
+        }
+    };
+    d.showModal();
+}
 let dineChoice = '';
 function syncDineUi() {
     document.querySelectorAll('.dine-btn').forEach(function (b) {

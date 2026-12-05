@@ -854,7 +854,7 @@ function psBuildSaleLines(mysqli $conn, array $cart, string $branch, string $com
     // 2026-10-28 packs: per product, its packs and whole-unit rule (includes/product_packs.php).
     require_once __DIR__ . '/product_packs.php';
     $packInfo = [];
-    foreach ($cart as $item) {
+    foreach (array_values($cart) as $cartIdx => $item) {
         if (!is_array($item)) {
             return ['ok' => false, 'error' => 'No cart data received.'];
         }
@@ -908,6 +908,10 @@ function psBuildSaleLines(mysqli $conn, array $cart, string $branch, string $com
             if ($fxOn) {
                 $packCents = psFxFromBaseCents($conn, $fx, $packCents);
             }
+            // 2026-12-04 restaurant tabs: a line priced when it was ordered (server-side snapshot, key '#<cart index>').
+            if (isset($priceOverrides['#' . $cartIdx]['unit_cents'])) {
+                $packCents = (int)$priceOverrides['#' . $cartIdx]['unit_cents'];
+            }
             $packLine = psLineCents($packCents, $qtyRaw);
             if ($fxOn && $packLine !== null) {
                 $packLine = psFxRoundCentsToDecimals($packLine, $fxDec);
@@ -955,7 +959,8 @@ function psBuildSaleLines(mysqli $conn, array $cart, string $branch, string $com
             $unitCents = psFxFromBaseCents($conn, $fx, $unitCents);
         }
         $quoted = false;
-        $ov = $priceOverrides[(string)$product['product_id']] ?? null;
+        // '#<cart index>' = one line's own snapshot price (restaurant tabs, set server-side only); else per product (quotations).
+        $ov = $priceOverrides['#' . $cartIdx] ?? $priceOverrides[(string)$product['product_id']] ?? null;
         if ($ov !== null && (int)round((float)$qtyRaw * 1000) <= (int)$ov['max_milli']) {
             $unitCents = (int)$ov['unit_cents'];
             $ovCur = strtoupper(trim((string)($ov['currency'] ?? '')));
