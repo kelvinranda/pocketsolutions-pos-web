@@ -1476,3 +1476,173 @@ body.ps-app .tb-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: fle
 body.ps-app .tb-tip { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 html[data-theme] body.ps-app .tb-tip .is-on { background: var(--ps-primary, #f5b400); color: #111; }
 body.ps-app .tb-tip .ps-input { max-width: 120px; }
+
+/* =====================================================================
+ * 2026-12-06 Restaurant screens in the Behance style (tabs.php, kitchen.php, the POS when ordering for a table).
+ * Same tokens as the rest of Dusk, so Light and Dark both work. States: free grey, seated blue,
+ * partly paid yellow, ready to close green.
+ * ===================================================================== */
+body.ps-app { --tb-free: var(--ps-muted); --tb-open: var(--ps-blue); --tb-partial: var(--ps-yellow); --tb-paid: var(--ps-green); }
+body.ps-app .tb-section { margin-top: 8px; }
+body.ps-app .tb-floor-head { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; margin: 18px 0 10px; }
+body.ps-app .tb-floor-head .tb-h2 { margin: 0; font-size: 18px; font-weight: 700; }
+body.ps-app .tb-floor-sum { margin: 0 0 0 auto; font-size: 13px; }
+
+/* Legend + filter chips */
+body.ps-app .tb-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 13px; color: var(--ps-muted); }
+body.ps-app .tb-leg { display: inline-flex; align-items: center; gap: 6px; }
+body.ps-app .tb-leg i { width: 10px; height: 10px; border-radius: 50%; background: var(--tb-free); display: inline-block; }
+body.ps-app .tb-leg.is-open i { background: var(--tb-open); }
+body.ps-app .tb-leg.is-partial i { background: var(--tb-partial); }
+body.ps-app .tb-leg.is-paid i { background: var(--tb-paid); }
+body.ps-app .tb-leg b { color: var(--ps-text); font-weight: 700; }
+body.ps-app .tb-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+html[data-theme] body.ps-app .tb-chip { border: 1px solid var(--ps-line); background: var(--ps-card); color: var(--ps-text); border-radius: var(--ps-radius-pill);
+  padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; min-height: 38px; }
+html[data-theme] body.ps-app .tb-chip b { color: var(--ps-muted); margin-left: 4px; }
+html[data-theme] body.ps-app .tb-chip.is-on { background: var(--ps-yellow); border-color: var(--ps-yellow); color: var(--ps-yellow-ink); }
+html[data-theme] body.ps-app .tb-chip.is-on b { color: var(--ps-yellow-ink); }
+
+/* Floor plan: tables with chairs */
+html[data-theme] body.ps-app .tb-floorplan { background: var(--ps-card); border: 1px solid var(--ps-line); border-radius: 18px; padding: 18px; }
+html[data-theme] body.ps-app .tb-tables, html[data-theme] body.ps-app.tb-floor .tb-tables { display: flex; flex-wrap: wrap; gap: 18px 22px; align-items: flex-start; }
+html[data-theme] body.ps-app .tb-table { --side: 2; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 6px; min-height: 0; height: auto;
+  width: calc(var(--side) * 34px + 64px); border: 0; background: transparent; border-radius: 14px; cursor: pointer; color: var(--ps-text); text-align: center; }
+html[data-theme] body.ps-app .tb-table:hover, html[data-theme] body.ps-app .tb-table:focus-visible { background: var(--ps-row); border: 0; }
+html[data-theme] body.ps-app .tb-table.is-open, html[data-theme] body.ps-app .tb-table.is-partial, html[data-theme] body.ps-app .tb-table.is-paid { background: transparent; border: 0; }
+body.ps-app .tb-chairs { display: flex; gap: 8px; justify-content: center; }
+body.ps-app .tb-chairs i { width: 26px; height: 9px; border-radius: 6px; background: var(--ps-line-strong); display: block; }
+body.ps-app .tb-table.is-busy .tb-chairs i { background: color-mix(in oklab, var(--tb-state, var(--tb-open)) 55%, var(--ps-line-strong)); }
+html[data-theme] body.ps-app .tb-desk { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 74px;
+  border-radius: 14px; border: 1.5px solid var(--ps-line-strong); background: var(--ps-card-2); padding: 8px 6px; box-sizing: border-box; }
+body.ps-app .tb-table.is-open { --tb-state: var(--tb-open); }
+body.ps-app .tb-table.is-partial { --tb-state: var(--tb-partial); }
+body.ps-app .tb-table.is-paid { --tb-state: var(--tb-paid); }
+html[data-theme] body.ps-app .tb-table.is-busy .tb-desk { border-color: var(--tb-state); background: color-mix(in oklab, var(--tb-state) 12%, var(--ps-card-2)); }
+body.ps-app .tb-badge { display: inline-grid; place-items: center; min-width: 40px; height: 40px; padding: 0 8px; border-radius: 12px; font-weight: 800; font-size: 15px;
+  background: var(--tb-free); color: var(--ps-bg); box-sizing: border-box; }
+body.ps-app .tb-table.is-busy .tb-badge { background: var(--tb-state); color: var(--ps-yellow-ink); }
+html[data-theme] body.ps-app .tb-panel-body { grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); }
+body.ps-app .tb-pay { max-width: 480px; }
+@media (max-width: 1100px) { html[data-theme] body.ps-app .tb-panel-body { grid-template-columns: 1fr; } }
+body.ps-app .tb-table .tb-table-name { font-size: 11.5px; color: var(--ps-muted); }
+body.ps-app .tb-table .tb-table-meta { margin: 0; font-size: 12px; font-weight: 600; color: var(--ps-muted); }
+body.ps-app .tb-table .tb-table-state { margin: 0; padding: 0; font-size: 12.5px; font-weight: 700; }
+
+/* Orders board: cards */
+body.ps-app .tb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+html[data-theme] body.ps-app .tb-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; border: 1px solid var(--ps-line);
+  background: var(--ps-card); color: var(--ps-text); text-align: left; cursor: pointer; font: inherit; box-shadow: var(--ps-shadow); }
+html[data-theme] body.ps-app .tb-card:hover, html[data-theme] body.ps-app .tb-card:focus-visible { border-color: var(--ps-yellow); }
+body.ps-app .tb-card-top { display: flex; align-items: center; gap: 10px; }
+body.ps-app .tb-card .tb-badge { background: var(--ps-yellow); color: var(--ps-yellow-ink); }
+body.ps-app .tb-card-who { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+body.ps-app .tb-card-who strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.ps-app .tb-card-who small { color: var(--ps-muted); font-size: 12px; }
+body.ps-app .tb-pill { font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: var(--ps-radius-pill); white-space: nowrap;
+  background: color-mix(in oklab, var(--tb-open) 18%, transparent); color: var(--tb-open); }
+body.ps-app .tb-pill.is-partial { background: color-mix(in oklab, var(--tb-partial) 20%, transparent); color: color-mix(in oklab, var(--tb-partial) 70%, var(--ps-text)); }
+body.ps-app .tb-pill.is-paid { background: color-mix(in oklab, var(--tb-paid) 20%, transparent); color: var(--tb-paid); }
+body.ps-app .tb-card-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--ps-muted); }
+body.ps-app .tb-card-foot { display: flex; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--ps-line); font-size: 13px; color: var(--ps-muted); }
+body.ps-app .tb-card-foot b { color: var(--ps-text); font-size: 15px; margin-left: 4px; }
+
+/* Tab panel: totals and the payment pad */
+html[data-theme] body.ps-app .tb-panel { border-radius: 20px; }
+html[data-theme] body.ps-app .tb-panel-body > aside { background: var(--ps-card-2); border: 1px solid var(--ps-line); border-radius: 16px; padding: 14px; }
+body.ps-app .tb-totals .tb-strong { font-size: 17px; }
+html[data-theme] body.ps-app .tb-amount { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px; border-radius: 14px; background: var(--ps-card); border: 1px solid var(--ps-line); }
+body.ps-app .tb-amount-label { font-size: 12px; color: var(--ps-muted); }
+body.ps-app .tb-amount-value { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15; }
+body.ps-app .tb-quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; }
+body.ps-app .tb-quick[hidden] { display: none; }
+html[data-theme] body.ps-app .tb-quick-btn { min-height: 40px; border-radius: 10px; border: 1px solid var(--ps-yellow); background: var(--ps-yellow-soft); color: var(--ps-text);
+  font-weight: 700; cursor: pointer; font-variant-numeric: tabular-nums; }
+body.ps-app .tb-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+html[data-theme] body.ps-app .tb-key { min-height: 48px; border-radius: 12px; border: 1px solid var(--ps-line); background: var(--ps-card); color: var(--ps-text);
+  font-size: 18px; font-weight: 700; cursor: pointer; }
+html[data-theme] body.ps-app .tb-key:hover { background: var(--ps-row); border-color: var(--ps-line-strong); }
+html[data-theme] body.ps-app .tb-key:active { transform: translateY(1px); }
+html[data-theme] body.ps-app .tb-key-del { color: var(--ps-danger); font-size: 15px; }
+html[data-theme] body.ps-app .tb-paynow { min-height: 52px; font-size: 16px; font-weight: 800; background: var(--ps-yellow); color: var(--ps-yellow-ink); border-color: var(--ps-yellow); }
+html[data-theme] body.ps-app .tb-tip .is-on { background: var(--ps-yellow); color: var(--ps-yellow-ink); border-color: var(--ps-yellow); }
+
+/* Kitchen board (kitchen.php) */
+body.ps-app .kd-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+body.ps-app .kd-stats { display: flex; gap: 10px; flex-wrap: wrap; }
+html[data-theme] body.ps-app .kd-stat { display: flex; flex-direction: column; padding: 10px 16px; border-radius: 14px; border: 1px solid var(--ps-line); background: var(--ps-card); min-width: 104px; }
+body.ps-app .kd-stat b { font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+body.ps-app .kd-stat span { font-size: 12px; color: var(--ps-muted); }
+body.ps-app .kd-stat.is-firing b { color: color-mix(in oklab, var(--tb-partial) 75%, var(--ps-text)); }
+body.ps-app .kd-stat.is-ready b { color: var(--tb-paid); }
+body.ps-app .kd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+html[data-theme] body.ps-app .kd-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 16px; border: 1px solid var(--ps-line);
+  border-top: 4px solid var(--ps-line-strong); background: var(--ps-card); box-shadow: var(--ps-shadow); min-height: 0; }
+html[data-theme] body.ps-app .kd-card.is-firing { border-top-color: var(--tb-partial); background: var(--ps-card); }
+html[data-theme] body.ps-app .kd-card.is-ready { border-top-color: var(--tb-paid); background: color-mix(in oklab, var(--tb-paid) 8%, var(--ps-card)); }
+body.ps-app .kd-head { display: flex; align-items: center; gap: 10px; }
+body.ps-app .kd-head .tb-badge { background: var(--ps-yellow); color: var(--ps-yellow-ink); }
+body.ps-app .kd-head-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+body.ps-app .kd-head-text strong { font-size: 15px; }
+body.ps-app .kd-head-text small { font-size: 12px; color: var(--ps-muted); }
+body.ps-app .kd-prod { font-size: 17px; font-weight: 700; line-height: 1.25; }
+body.ps-app .kd-qty { display: inline-grid; place-items: center; min-width: 30px; height: 26px; padding: 0 6px; border-radius: 8px; background: var(--ps-row); font-weight: 800; margin-right: 8px; font-size: 14px; }
+body.ps-app .kd-note { font-size: 13px; padding: 6px 10px; border-radius: 10px; background: var(--ps-yellow-soft); }
+body.ps-app .kd-meta { font-size: 12px; color: var(--ps-muted); }
+body.ps-app .kd-pill { font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: var(--ps-radius-pill); background: var(--ps-row); color: var(--ps-muted); }
+body.ps-app .kd-card.is-firing .kd-pill { background: color-mix(in oklab, var(--tb-partial) 22%, transparent); color: color-mix(in oklab, var(--tb-partial) 70%, var(--ps-text)); }
+body.ps-app .kd-card.is-ready .kd-pill { background: color-mix(in oklab, var(--tb-paid) 22%, transparent); color: var(--tb-paid); }
+html[data-theme] body.ps-app .kd-card .kd-bump { margin-top: auto; width: 100%; min-height: 46px; font-weight: 800; font-size: 15px; }
+html[data-theme] body.ps-app .kd-card.is-queued .kd-bump { background: var(--ps-yellow); border-color: var(--ps-yellow); color: var(--ps-yellow-ink); }
+html[data-theme] body.ps-app .kd-card.is-firing .kd-bump { background: var(--tb-paid); border-color: var(--tb-paid); color: var(--ps-yellow-ink); }
+html[data-theme] body.ps-app .kd-card.is-ready .kd-bump { background: var(--ps-card-2); border-color: var(--ps-line-strong); color: var(--ps-text); }
+/* ---------- 2026-12-06 Behance: the POS when ordering for a table (body.ps-menu-bar) ---------- */
+/* Categories: a column of big tiles on the left (Behance "Choose menu"), dishes on the right. */
+html[data-theme] body.ps-pos.ps-menu-bar .menu { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; align-items: start; overflow: hidden; }
+html[data-theme] body.ps-pos.ps-menu-bar .cats { position: sticky; top: 0; display: flex; flex-direction: column; flex-wrap: nowrap; gap: 10px; overflow-x: hidden; overflow-y: auto;
+  max-height: calc(100vh - 110px); padding: 12px 2px 12px 0; margin: 0; background: transparent; }
+html[data-theme] body.ps-pos.ps-menu-bar .cat { min-width: 0; width: 100%; min-height: 64px; text-align: left; white-space: normal; border-radius: 16px !important;
+  padding: 14px 16px !important; font-size: 15px; font-weight: 700; color: var(--ps-text) !important;
+  background-color: var(--ps-card) !important; background-image: none !important; border: 1px solid var(--ps-line) !important; border-left: 6px solid var(--ps-line-strong) !important; }
+html[data-theme] body.ps-pos.ps-menu-bar .cat[style] { border-left-color: currentColor; }
+html[data-theme] body.ps-pos.ps-menu-bar .cat.on, html[data-theme="light"] body.ps-pos.ps-menu-bar .cat.on {
+  outline: none; background-color: var(--ps-yellow) !important; color: var(--ps-yellow-ink) !important; border-color: var(--ps-yellow) !important; filter: none; }
+html[data-theme] body.ps-pos.ps-menu-bar .grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; padding: 12px 4px 16px 0; }
+
+/* Dish cards: picture area in the category colour with the initials; name, details, price, − qty +. */
+html[data-theme] body.ps-pos .pcard-dish { padding: 10px 10px 12px; gap: 10px; }
+html[data-theme] body.ps-pos .pimg { position: relative; display: grid; place-items: center; height: 96px; border-radius: 12px;
+  background: color-mix(in oklab, var(--pc, var(--ps-yellow)) 32%, var(--ps-card-2)); }
+html[data-theme] body.ps-pos .pimg span { font-size: 30px; font-weight: 800; letter-spacing: .02em; color: color-mix(in oklab, var(--pc, var(--ps-yellow)) 55%, var(--ps-text)); }
+html[data-theme] body.ps-pos .pimg em { position: absolute; top: 8px; left: 8px; font-style: normal; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+  background: var(--ps-danger); color: #fff; }
+html[data-theme] body.ps-pos .pcard-dish .pname { font-size: 15px; font-weight: 700; }
+
+/* Customer information card + Order details */
+html[data-theme] body.ps-pos .tab-card { margin: 8px 0 10px; padding: 14px; border-radius: 16px; background: var(--ps-card); border: 1px solid var(--ps-line); display: grid; gap: 10px; }
+html[data-theme] body.ps-pos .tab-card-kicker { font-size: 12px; font-weight: 700; color: var(--ps-muted); text-transform: uppercase; letter-spacing: .05em; }
+html[data-theme] body.ps-pos .tab-card-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+html[data-theme] body.ps-pos .tab-card-who { display: flex; flex-direction: column; min-width: 0; }
+html[data-theme] body.ps-pos .tab-card-who strong { font-size: 17px; }
+html[data-theme] body.ps-pos .tab-card-who small { font-size: 12.5px; color: var(--ps-muted); }
+html[data-theme] body.ps-pos .tab-card-badge { background: var(--ps-yellow); color: var(--ps-yellow-ink); min-width: 46px; height: 46px; font-size: 16px;
+  display: inline-grid; place-items: center; border-radius: 12px; font-weight: 800; padding: 0 8px; }
+html[data-theme] body.ps-pos .tab-card-time { font-size: 13px; font-weight: 600; color: var(--ps-muted); }
+html[data-theme] body.ps-pos .tab-card-guests { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+html[data-theme] body.ps-pos .tab-step { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--ps-line-strong); background: var(--ps-card-2); color: var(--ps-text);
+  font-size: 18px; font-weight: 700; cursor: pointer; line-height: 1; }
+html[data-theme] body.ps-pos .tab-step-plus { background: var(--ps-yellow); border-color: var(--ps-yellow); color: var(--ps-yellow-ink); }
+html[data-theme] body.ps-pos .tab-card-links { font-size: 12.5px; color: var(--ps-muted); }
+html[data-theme] body.ps-pos .tab-actions { display: grid; grid-template-columns: 1fr; gap: 8px; }
+html[data-theme] body.ps-pos .order-actions .tab-send { display: flex; justify-content: space-between; align-items: center; min-height: 58px; padding: 0 18px;
+  font-size: 17px; font-weight: 800; border-radius: 14px; }
+html[data-theme] body.ps-pos .order-actions .tab-send #sendTotal { font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  html[data-theme] body.ps-pos.ps-menu-bar .menu { grid-template-columns: 1fr; }
+  html[data-theme] body.ps-pos.ps-menu-bar .cats { position: static; flex-direction: row; overflow-x: auto; max-height: none; }
+  html[data-theme] body.ps-pos.ps-menu-bar .cat { width: auto; min-width: 130px; }
+}
+html[data-theme] body.ps-pos .top .top-back { flex: 0 0 auto; width: auto; min-width: 0; }
+html[data-theme] body.ps-pos .order-actions .btn.tab-send, html[data-theme] body.ps-pos .order-actions .btn.tab-send:hover:not(:disabled) { background: var(--ps-yellow); border-color: var(--ps-yellow); color: var(--ps-yellow-ink); }
+body.ps-app .tb-table.is-open .tb-badge, body.ps-app .tb-table.is-paid .tb-badge { color: var(--ps-bg); }
+html[data-theme] body.ps-app .kd-card.is-firing .kd-bump { color: var(--ps-bg); }

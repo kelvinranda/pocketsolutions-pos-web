@@ -107,6 +107,8 @@ if ($posConn) {
                 'currency' => $tl['currency'],
                 'table' => $tl['table_no'] ? ($tl['table_no'] . ($tl['table_name'] ? ' · ' . $tl['table_name'] : '')) : 'Walk-in',
                 'guest_count' => (int)($tl['guest_count'] ?? 0),
+                'customer' => trim((string)($tl['customer_name'] ?? '')),
+                'table_id' => (int)($tl['table_id'] ?? 0),
                 'opened_at' => (string)($tl['opened_at'] ?? ''),
             ];
         }
@@ -313,7 +315,7 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
 <body class="ps-pos<?php echo (!empty($posRestaurantHome) || !empty($posTab)) ? ' ps-menu-bar' : ''; ?>">
     <div class="top">
         <?php if (!empty($posRestaurantHome) || !empty($posTab)): ?>
-        <a class="btn btn-gray" href="tabs.php" style="white-space:nowrap;text-decoration:none"><?php
+        <a class="btn btn-gray top-back" href="tabs.php" style="white-space:nowrap;text-decoration:none"><?php
             echo (!empty($posTab) || !empty($posRestaurantHome)) ? '← Table map' : '← Tabs &amp; Tables';
         ?></a>
         <?php endif; ?>
@@ -389,27 +391,33 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
                     </div>
                     <?php endif; ?>
                 </div>
-                <div class="kicker order-cart-kicker">Cart</div>
+                <div class="kicker order-cart-kicker"><?php echo !empty($posTab) ? 'Order details' : 'Cart'; ?></div>
             </div>
             <?php if (!empty($posTab)): ?>
-            <!-- 2026-12-05: restaurant order chrome — table · guests · timer; Send / Pay in the foot -->
-            <div id="tabChrome" class="tab-chrome" style="margin:6px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-                <div>
-                    <div style="font-size:1.15rem;font-weight:700">
-                        <?php echo htmlspecialchars($posTab['table'], ENT_QUOTES, 'UTF-8'); ?>
-                        <span class="hint" style="font-weight:600;margin-left:6px"><?php echo htmlspecialchars($posTab['tab_no'], ENT_QUOTES, 'UTF-8'); ?></span>
+            <!-- 2026-12-06 (Behance "Customer information"): guest, tab · Dine in / Walk-in, opened, table badge, time at the table, guests − / + -->
+            <?php
+                $ptNo = $posTab['table_id'] ? trim(explode('·', $posTab['table'])[0]) : 'WI';
+                $ptOpened = $posTab['opened_at'] !== '' ? date('j M Y · H:i', strtotime($posTab['opened_at'])) : '';
+            ?>
+            <div id="tabChrome" class="tab-card">
+                <div class="tab-card-kicker">Customer information</div>
+                <div class="tab-card-row">
+                    <div class="tab-card-who">
+                        <strong><?php echo htmlspecialchars($posTab['customer'] !== '' ? $posTab['customer'] : 'Guest', ENT_QUOTES, 'UTF-8'); ?></strong>
+                        <small>#<?php echo htmlspecialchars($posTab['tab_no'], ENT_QUOTES, 'UTF-8'); ?> · <?php echo $posTab['table_id'] ? 'Dine in · Table ' . htmlspecialchars($posTab['table'], ENT_QUOTES, 'UTF-8') : 'Walk-in'; ?></small>
+                        <?php if ($ptOpened !== ''): ?><small><?php echo htmlspecialchars($ptOpened, ENT_QUOTES, 'UTF-8'); ?></small><?php endif; ?>
                     </div>
-                    <div class="hint" id="tabDuration" style="margin-top:2px"></div>
-                    <div class="hint" style="margin-top:4px">
-                        <a href="tabs.php">← Table map</a>
-                        · <a href="tabs.php?tab=<?php echo rawurlencode($posTab['uuid']); ?>">Open tab</a>
-                    </div>
+                    <span class="tb-badge tab-card-badge"><?php echo htmlspecialchars(mb_substr($ptNo, 0, 4), ENT_QUOTES, 'UTF-8'); ?></span>
                 </div>
-                <div style="display:flex;align-items:center;gap:6px">
-                    <button type="button" class="btn btn-gray" style="min-width:36px;padding:6px 0" onclick="bumpTabGuests(-1)" title="Fewer guests">−</button>
-                    <span id="tabGuestLabel" style="min-width:64px;text-align:center;font-weight:600">Guests</span>
-                    <button type="button" class="btn btn-gray" style="min-width:36px;padding:6px 0" onclick="bumpTabGuests(1)" title="More guests">+</button>
+                <div class="tab-card-row">
+                    <span class="tab-card-time" id="tabDuration"></span>
+                    <span class="tab-card-guests">
+                        <button type="button" class="tab-step" onclick="bumpTabGuests(-1)" title="Fewer guests" aria-label="Fewer guests">−</button>
+                        <span id="tabGuestLabel">0 guests</span>
+                        <button type="button" class="tab-step tab-step-plus" onclick="bumpTabGuests(1)" title="More guests" aria-label="More guests">+</button>
+                    </span>
                 </div>
+                <div class="tab-card-links"><a href="tabs.php">← Table map</a> · <a href="tabs.php?tab=<?php echo rawurlencode($posTab['uuid']); ?>">Open tab</a></div>
             </div>
             <?php elseif (!empty($posRestaurantHome)): ?>
             <div class="hint" style="margin:6px 0 8px;padding:8px 10px;border-radius:8px;background:rgba(23,138,67,.10);border:1px solid rgba(23,138,67,.35)">
@@ -424,9 +432,12 @@ $mayRefund = trim((string)($_SESSION['logger'] ?? '')) !== '';
                 <div class="total"><span>Subtotal</span><span id="subtotalAmount">$0.00</span></div>
                 <div class="total"><span>Total</span><span id="totalAmount">$0.00</span></div>
                 <?php if (!empty($posTab)): ?>
-                <div class="order-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                    <button class="btn btn-gray" type="button" data-pay onclick="restaurantPay()" title="Send any new items, then take payment on the tab">Pay</button>
-                    <button class="btn btn-blue" type="button" id="sendTabBtn" data-pay onclick="addToTab()">Send</button>
+                <!-- 2026-12-06 (Behance "Proceed order"): one wide yellow button — total on the left, Send → on the right; Pay the tab below -->
+                <div class="order-actions tab-actions">
+                    <button class="btn btn-yellow tab-send" type="button" id="sendTabBtn" data-pay onclick="addToTab()" title="Send this round to the tab and the kitchen">
+                        <span id="sendTotal">$0.00</span><span id="sendLabel">Send order →</span>
+                    </button>
+                    <button class="btn btn-gray" type="button" data-pay onclick="restaurantPay()" title="Send any new items, then take payment on the tab">Pay the tab</button>
                 </div>
                 <button class="btn btn-gray" type="button" id="discardCartBtn" onclick="openDiscardCart()" style="margin-top:8px;width:100%">Clear cart</button>
                 <?php else: ?>
@@ -1189,7 +1200,12 @@ function renderGrid() {
         }
         const available = ledgerText(p.ledger_qty);
         const stockHtml = available === null ? '' : '<div class="pstock">Stock: ' + escapeHtml(p.stock_text || (available + (p.measure && p.unit ? ' ' + p.unit : ''))) + '</div>';
-        return '<div class="pcard' + (p.packs && p.packs.length ? ' pcard-packs' : '') + '">' +
+        // 2026-12-06 (Behance dish card): a picture area in the category colour with the dish initials, and "No stock" on it.
+        const dishHtml = document.body.classList.contains('ps-menu-bar')
+            ? '<div class="pimg" style="--pc:' + escapeHtml(catColor(p.category || '')) + '"><span>' + escapeHtml(dishInitials(p.display_name || p.product)) + '</span>'
+              + (available !== null && Number(available) <= 0 ? '<em>No stock</em>' : '') + '</div>'
+            : '';
+        return '<div class="pcard' + (p.packs && p.packs.length ? ' pcard-packs' : '') + (dishHtml ? ' pcard-dish' : '') + '">' + dishHtml +
             '<div><div class="pname">' + escapeHtml(p.display_name || p.product) + '</div>' +
             stockHtml + '</div>' +
             '<div class="pfoot"><div class="pprice">' + escapeHtml(priceLabel(p)) + '</div>' +
@@ -1197,6 +1213,11 @@ function renderGrid() {
             '</div>' + packRowsHtml(p, idx) + '</div>';
     }).join('');
     document.getElementById('grid').innerHTML = html || '<p class="hint">No products found.</p>';
+}
+function dishInitials(name) {
+    const words = String(name || '').replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
+    if (!words.length) return '?';
+    return (words.length === 1 ? words[0].slice(0, 2) : words[0][0] + words[1][0]).toUpperCase();
 }
 function bump(idx, delta) {
     const p = products[idx];
@@ -1664,14 +1685,14 @@ function tabElapsed(openedAt) {
 function syncTabChrome() {
     if (!POS_TAB) return;
     const g = document.getElementById('tabGuestLabel');
-    if (g) g.textContent = tabGuests > 0 ? tabGuests + ' guests' : 'Guests';
+    if (g) g.textContent = tabGuests === 1 ? '1 guest' : tabGuests + ' guests';
     const d = document.getElementById('tabDuration');
     if (d) d.textContent = tabElapsed(POS_TAB.opened_at);
-    const s = document.getElementById('sendTabBtn');
-    if (s) {
-        const n = cartLines().length;
-        s.textContent = n ? ('Send (' + n + ')') : 'Send';
-    }
+    const n = cartLines().length;
+    const sl = document.getElementById('sendLabel');
+    if (sl) sl.textContent = n === 0 ? 'Send order →' : (n === 1 ? 'Send 1 item →' : 'Send ' + n + ' items →');
+    const st = document.getElementById('sendTotal');
+    if (st) st.textContent = formatMoney(cartTotalCents());
 }
 async function bumpTabGuests(delta) {
     if (!POS_TAB) return;

@@ -82,14 +82,22 @@ $pageTitle = $isFloor ? 'Restaurant POS' : 'Tabs & Tables';
         <?php if ($cfg['mayMove']): ?><button class="ps-btn ps-btn-outline" type="button" id="tbTablesBtn">Set up tables</button><?php endif; ?>
     </div>
     <p class="pay-error" id="tbError" role="alert" hidden></p>
-    <section aria-label="Floor">
+    <!-- 2026-12-06 (Behance-style): floor plan with chairs and a status legend, then the orders as cards -->
+    <section aria-label="Floor" class="tb-section">
         <div class="tb-floor-head">
             <h2 class="tb-h2" id="tbFloorTitle"><?php echo $isFloor ? 'Floor' : 'Tables'; ?></h2>
-            <p class="ps-muted" id="tbFloorSummary" hidden></p>
+            <div class="tb-legend" id="tbLegend"></div>
+            <p class="ps-muted tb-floor-sum" id="tbFloorSummary" hidden></p>
         </div>
-        <div class="tb-tables" id="tbTables"></div>
+        <div class="tb-floorplan"><div class="tb-tables" id="tbTables"></div></div>
     </section>
-    <section aria-label="Tabs"><h2 class="tb-h2" id="tbTabsTitle">Open tabs</h2><div class="tb-tabs" id="tbTabs"></div></section>
+    <section aria-label="Tabs" class="tb-section">
+        <div class="tb-floor-head">
+            <h2 class="tb-h2" id="tbTabsTitle">Orders</h2>
+            <div class="tb-chips" id="tbFilters" role="group" aria-label="Filter orders"></div>
+        </div>
+        <div class="tb-tabs" id="tbTabs"></div>
+    </section>
 
     <dialog class="ps-dialog tb-panel" id="tbPanel" aria-labelledby="tbPanelTitle">
         <div class="tb-panel-head">
@@ -112,6 +120,13 @@ $pageTitle = $isFloor ? 'Restaurant POS' : 'Tabs & Tables';
                         <label>Method<select class="ps-input" name="method"><?php foreach ($methods as $k => $l): ?><option value="<?php echo $h($k); ?>"><?php echo $h($l); ?></option><?php endforeach; ?></select></label>
                         <label>Currency<select class="ps-input" name="currency"><?php foreach ($cfg['currencies'] as $c): ?><option><?php echo $h($c); ?></option><?php endforeach; ?></select></label>
                     </div>
+                    <!-- 2026-12-06: big amount, quick cash and a number pad (types the cash given; card: towards the bill) -->
+                    <div class="tb-amount" aria-live="polite"><span class="tb-amount-label" id="tbAmountLabel">Cash given</span><span class="tb-amount-value" id="tbAmountValue">Exact</span></div>
+                    <div class="tb-quick" id="tbQuick"></div>
+                    <div class="tb-keypad" id="tbKeypad" role="group" aria-label="Number pad">
+                        <?php foreach (['1','2','3','4','5','6','7','8','9','.','0'] as $k): ?><button type="button" class="tb-key" data-key="<?php echo $k; ?>"><?php echo $k; ?></button><?php endforeach; ?>
+                        <button type="button" class="tb-key tb-key-del" data-key="back" aria-label="Delete">Del</button>
+                    </div>
                     <label><span>Towards the bill (<span data-tabcur></span>)</span><input class="ps-input" name="apply" inputmode="decimal" placeholder="Whole balance"></label>
                     <div class="tb-tip">
                         <span class="ps-label">Tip</span>
@@ -123,7 +138,7 @@ $pageTitle = $isFloor ? 'Restaurant POS' : 'Tabs & Tables';
                     <label data-tip-for hidden><span>Tip for (waiter)</span><select class="ps-input" name="tip_waiter"></select></label>
                     <label data-cash-only>Cash given (for change)<input class="ps-input" name="amount" inputmode="decimal" placeholder="Exact"></label>
                     <label data-ref>Reference<input class="ps-input" name="reference" maxlength="120"></label>
-                    <button class="ps-btn ps-btn-default" type="submit">Take payment</button>
+                    <button class="ps-btn ps-btn-default tb-paynow" type="submit">Pay now</button>
                 </form>
             </aside>
         </div>
@@ -207,36 +222,73 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
             if (mins < 60) return mins + ' min';
             return Math.floor(mins / 60) + 'h ' + String(mins % 60).padStart(2, '0') + ' min';
         };
-        const toneOf = (tab) => !tab ? 'free' : (tab.status === 'PAID' ? 'paid' : (tab.status === 'PARTIALLY_PAID' ? 'partial' : 'open'));
-        const chipOf = (tab) => !tab ? 'Available' : (tab.status === 'PAID' ? 'Ready to close' : (tab.status === 'PARTIALLY_PAID' ? 'Partly paid' : 'Open'));
+        const isOpen = (x) => ['OPEN', 'PARTIALLY_PAID', 'PAID'].includes(x.status);
+        const tableTab = (t) => r.tabs.find((x) => x.table_id === t.id && isOpen(x));
+        // Legend: how many tables are in each state (2026-12-06).
+        const counts = { free: 0, open: 0, partial: 0, paid: 0 };
+        r.tables.forEach((t) => { counts[toneOf(tableTab(t))]++; });
+        $('tbLegend').innerHTML = r.tables.length ? [['free', 'Available'], ['open', 'Seated'], ['partial', 'Partly paid'], ['paid', 'Ready to close']]
+            .map(([k, l]) => '<span class="tb-leg is-' + k + '"><i></i>' + esc(l) + ' <b>' + counts[k] + '</b></span>').join('') : '';
+        // Floor plan: each table drawn with chairs above and below (a bigger party gets a longer table).
         $('tbTables').innerHTML = r.tables.length ? r.tables.map((t) => {
-            const tab = r.tabs.find((x) => x.table_id === t.id && ['OPEN', 'PARTIALLY_PAID', 'PAID'].includes(x.status));
+            const tab = tableTab(t);
             const tone = toneOf(tab);
+            const seats = Math.max(2, Math.min(12, tab && Number(tab.guest_count || 0) > 0 ? Number(tab.guest_count) : 4));
+            const side = Math.ceil(seats / 2);
+            const chairs = (n) => '<span class="tb-chairs" aria-hidden="true">' + '<i></i>'.repeat(n) + '</span>';
             const meta = [];
             if (tab && Number(tab.guest_count || 0) > 0) meta.push(tab.guest_count + ' guests');
             if (tab) { const d = elapsed(tab.opened_at); if (d) meta.push(d); }
             const name = (t.name || '').trim();
             const showName = name && name.toLowerCase() !== String(t.no || '').toLowerCase();
-            return '<button type="button" class="tb-table is-' + tone + (tab ? ' is-busy' : '') + '" data-table="' + t.id + '"' + (tab ? ' data-tab="' + esc(tab.uuid) + '"' : '') + '>'
-                + '<span class="tb-table-chip">' + esc(chipOf(tab)) + '</span>'
-                + '<span class="tb-table-no">' + esc(t.no) + '</span>'
-                + (showName ? '<span class="tb-table-name">' + esc(name) + '</span>' : '')
+            return '<button type="button" class="tb-table is-' + tone + (tab ? ' is-busy' : '') + '" style="--side:' + side + '" data-table="' + t.id + '"' + (tab ? ' data-tab="' + esc(tab.uuid) + '"' : '')
+                + ' aria-label="Table ' + esc(t.no) + ', ' + esc(chipOf(tab)) + '">'
+                + chairs(side)
+                + '<span class="tb-desk"><span class="tb-badge">' + esc(t.no) + '</span>' + (showName ? '<span class="tb-table-name">' + esc(name) + '</span>' : '') + '</span>'
+                + chairs(seats - side)
                 + '<span class="tb-table-meta">' + esc(tab ? (meta.length ? meta.join(' · ') : tab.tab_no) : 'Tap to seat') + '</span>'
-                + '<span class="tb-table-state">' + (tab ? esc(tab.tab_no) + ' · ' + esc(tab.balance_text) + ' due' : '') + '</span></button>';
+                + '<span class="tb-table-state">' + (tab ? esc(tab.balance_text) + ' due' : '') + '</span></button>';
         }).join('') : '<p class="ps-muted">No tables yet.' + (TB.mayMove ? ' Use “Set up tables”.' : '') + '</p>';
-        const floor = !!TB.is_floor;
+        renderOrders();
+    }
+    const toneOf = (tab) => !tab ? 'free' : (tab.status === 'PAID' ? 'paid' : (tab.status === 'PARTIALLY_PAID' ? 'partial' : 'open'));
+    const chipOf = (tab) => !tab ? 'Available' : (tab.status === 'PAID' ? 'Ready to close' : (tab.status === 'PARTIALLY_PAID' ? 'Partly paid' : 'In progress'));
+    let cardFilter = '';
+    const shortTime = (at) => {
+        const d = new Date(String(at || '').replace(' ', 'T'));
+        if (isNaN(d.getTime())) return at || '';
+        return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' · ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    };
+    // Orders board (2026-12-06): open tabs as cards — badge, guest, tab, opened, waiter, total, status pill; closed tabs stay a table.
+    function renderOrders() {
+        const r = board;
         const q = $('tbSearch').value.trim();
         const closed = $('tbClosed').checked;
-        let listTabs = r.tabs;
-        if (floor && !closed && !q) listTabs = r.tabs.filter((t) => !t.table_id);
-        $('tbTabsTitle').textContent = closed ? 'Closed and cancelled' : (floor ? (q ? 'Matching tabs' : 'Walk-in tabs') : 'Open tabs');
-        $('tbTabs').innerHTML = listTabs.length ? '<div class="ps-table-wrap"><table class="ps-table"><thead><tr><th>Tab</th><th>Table</th><th>Customer</th><th>Waiter</th><th>Status</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>'
-            + listTabs.map((t) => {
-                const guestBit = Number(t.guest_count || 0) > 0 ? (' · ' + t.guest_count + ' guests') : '';
-                const cust = (t.customer || '') + guestBit;
-                return '<tr class="tb-click" data-tab="' + esc(t.uuid) + '"><td><strong>' + esc(t.tab_no) + '</strong></td><td>' + esc(t.table) + '</td><td>' + esc(cust) + '</td><td>' + esc(waiterName(t.waiter)) + '</td><td>' + esc(statusText(t.status, t.merged)) + '</td><td class="num">' + esc(t.total_text) + '</td><td class="num">' + esc(t.paid_text) + '</td><td class="num"><strong>' + esc(t.balance_text) + '</strong></td></tr>';
-            }).join('')
-            + '</tbody></table></div>' : '<p class="ps-muted">' + (floor && !closed && !q ? 'No walk-in tabs.' : 'No tabs.') + '</p>';
+        $('tbTabsTitle').textContent = closed ? 'Closed and cancelled' : (q ? 'Matching orders' : 'Orders');
+        const open = r.tabs.filter((t) => ['OPEN', 'PARTIALLY_PAID', 'PAID'].includes(t.status));
+        $('tbFilters').hidden = closed;
+        $('tbFilters').innerHTML = [['', 'All', open.length], ['open', 'In progress', open.filter((t) => toneOf(t) === 'open').length],
+            ['partial', 'Partly paid', open.filter((t) => toneOf(t) === 'partial').length], ['paid', 'Ready to close', open.filter((t) => toneOf(t) === 'paid').length]]
+            .map(([k, l, n]) => '<button type="button" class="tb-chip' + (cardFilter === k ? ' is-on' : '') + '" data-filter="' + k + '">' + esc(l) + ' <b>' + n + '</b></button>').join('');
+        if (closed) {
+            $('tbTabs').innerHTML = r.tabs.length ? '<div class="ps-table-wrap"><table class="ps-table"><thead><tr><th>Tab</th><th>Table</th><th>Customer</th><th>Waiter</th><th>Status</th><th class="num">Total</th><th class="num">Paid</th></tr></thead><tbody>'
+                + r.tabs.map((t) => '<tr class="tb-click" data-tab="' + esc(t.uuid) + '"><td><strong>' + esc(t.tab_no) + '</strong></td><td>' + esc(t.table) + '</td><td>' + esc(t.customer) + '</td><td>' + esc(waiterName(t.waiter)) + '</td><td>' + esc(statusText(t.status, t.merged)) + '</td><td class="num">' + esc(t.total_text) + '</td><td class="num">' + esc(t.paid_text) + '</td></tr>').join('')
+                + '</tbody></table></div>' : '<p class="ps-muted">No tabs.</p>';
+            return;
+        }
+        const list = open.filter((t) => !cardFilter || toneOf(t) === cardFilter);
+        $('tbTabs').innerHTML = list.length ? '<div class="tb-cards">' + list.map((t) => {
+            const tone = toneOf(t);
+            const badge = t.table_id ? String(t.table).split('·')[0].trim() : 'WI';
+            return '<button type="button" class="tb-card is-' + tone + '" data-tab="' + esc(t.uuid) + '">'
+                + '<span class="tb-card-top"><span class="tb-badge">' + esc(badge.length > 4 ? badge.slice(0, 4) : badge) + '</span>'
+                + '<span class="tb-card-who"><strong>' + esc(t.customer || 'Guest') + '</strong><small>#' + esc(t.tab_no) + ' · ' + esc(t.table_id ? 'Dine in' : 'Walk-in') + '</small></span>'
+                + '<span class="tb-pill is-' + tone + '">' + esc(chipOf(t)) + '</span></span>'
+                + '<span class="tb-card-meta"><span>' + esc(shortTime(t.opened_at)) + '</span><span>' + (Number(t.guest_count || 0) > 0 ? esc(t.guest_count + ' guests') : '') + '</span></span>'
+                + '<span class="tb-card-meta"><span>Waiter ' + esc(waiterName(t.waiter)) + '</span><span>' + (t.holder_label && !/web/i.test(t.holder_label) ? 'Held by ' + esc(t.holder_label) : '') + '</span></span>'
+                + '<span class="tb-card-foot"><span>Total <b>' + esc(t.total_text) + '</b></span><span>Due <b>' + esc(t.balance_text) + '</b></span></span>'
+                + '</button>';
+        }).join('') + '</div>' : '<p class="ps-muted">' + (open.length ? 'No orders with this status.' : 'No open orders. Tap a table to seat guests, or start a walk-in tab.') + '</p>';
     }
     function statusText(s, merged) { return merged ? 'Merged' : (({ OPEN: 'Open', PARTIALLY_PAID: 'Partly paid', PAID: 'Paid — ready to close', CLOSED: 'Closed', CANCELLED: 'Cancelled' })[s] || s); }
 
@@ -318,6 +370,42 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
         f.querySelector('[data-cash-only]').hidden = !cash;
         f.querySelector('[data-ref]').hidden = cash;
         f.querySelector('[data-tip-for]').hidden = !(f.tip_percent.value !== '' || f.tip.value.trim() !== '');
+        syncAmount();
+    }
+    // 2026-12-06 payment pad: the big amount shows what the pad types — the cash given (cash) or the part towards the bill (card etc.).
+    const padTarget = () => { const f = $('tbPayForm'); return f.method.value === 'CASH' ? f.amount : f.apply; };
+    function syncAmount() {
+        const f = $('tbPayForm');
+        if (!current) return;
+        const cash = f.method.value === 'CASH';
+        const v = padTarget().value.trim();
+        $('tbAmountLabel').textContent = cash ? 'Cash given' : 'Towards the bill';
+        $('tbAmountValue').textContent = v !== '' ? v : (cash ? 'Exact' : current.totals.balance_text);
+        const bal = Number(current.totals.balance_cents || 0) / 100;
+        const same = String(f.currency.value || current.currency).toUpperCase() === String(current.currency).toUpperCase();
+        const notes = [];
+        if (cash && same && bal > 0) {
+            [1, 5, 10, 20, 50, 100].forEach((step) => {
+                const n = Math.ceil(bal / step - 1e-9) * step;
+                if (n > 0 && !notes.includes(n)) notes.push(n);
+            });
+        }
+        $('tbQuick').innerHTML = notes.slice(0, 4).map((n) => '<button type="button" class="tb-quick-btn" data-quick="' + n.toFixed(2) + '">' + esc(n.toFixed(2)) + '</button>').join('');
+        $('tbQuick').hidden = notes.length === 0;
+    }
+    function padKey(k) {
+        const el = padTarget();
+        let v = el.value;
+        if (k === 'back') v = v.slice(0, -1);
+        else if (k === '.') { if (!v.includes('.')) v = (v === '' ? '0' : v) + '.'; }
+        else if (/^\d$/.test(k)) {
+            const dot = v.indexOf('.');
+            if (dot >= 0 && v.length - dot > 2) return; // two decimals at most
+            v = (v === '0' ? '' : v) + k;
+        }
+        el.value = v;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        syncAmount();
     }
     function printText(title, text) {
         const w = window.open('', '_blank', 'width=420,height=640');
@@ -416,6 +504,11 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
     });
     const payForm = $('tbPayForm');
     payForm.method.addEventListener('change', syncPayForm);
+    payForm.currency.addEventListener('change', syncAmount);
+    payForm.amount.addEventListener('input', syncAmount);
+    payForm.apply.addEventListener('input', syncAmount);
+    $('tbKeypad').addEventListener('click', (e) => { const b = e.target.closest('[data-key]'); if (b) padKey(b.dataset.key); });
+    $('tbQuick').addEventListener('click', (e) => { const b = e.target.closest('[data-quick]'); if (!b) return; payForm.amount.value = b.dataset.quick; syncAmount(); });
     payForm.addEventListener('click', (e) => {
         const b = e.target.closest('[data-tip]');
         if (!b) return;
@@ -460,6 +553,7 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
         b.dataset.tab ? openTabPanel(b.dataset.tab) : newTab(Number(b.dataset.table));
     });
     $('tbTabs').addEventListener('click', (e) => { const r = e.target.closest('[data-tab]'); if (r) openTabPanel(r.dataset.tab); });
+    $('tbFilters').addEventListener('click', (e) => { const b = e.target.closest('[data-filter]'); if (!b) return; cardFilter = b.dataset.filter; renderOrders(); });
     $('tbWalkIn').addEventListener('click', () => newTab(0));
     let st;
     $('tbSearch').addEventListener('input', () => { clearTimeout(st); st = setTimeout(loadBoard, 250); });

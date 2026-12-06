@@ -24,33 +24,31 @@ $cfg = [
     'csrf' => psCsrfToken(),
     'course' => trim((string)($_GET['course'] ?? '')),
 ];
-ps_layout_start($pageTitle);
+// 2026-12-06: the page frame like tabs.php (ps_layout_start did not exist, so the board never loaded).
 ?>
-<style>
-body.ps-app .kd-bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:12px 0; }
-body.ps-app .kd-sum { color:var(--ps-muted); font-size:13px; }
-body.ps-app .kd-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px; }
-html[data-theme] body.ps-app .kd-card { display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:14px; border-radius:14px;
-  border:1.5px solid var(--ps-line); background:var(--ps-card); text-align:left; min-height:148px; box-sizing:border-box; }
-html[data-theme] body.ps-app .kd-card.is-firing { border-color:#d4a017; background:rgba(245,180,0,.10); }
-html[data-theme] body.ps-app .kd-card.is-ready { border-color:var(--ps-green,#2fce74); background:rgba(47,206,116,.12); }
-body.ps-app .kd-table { font-size:22px; font-weight:700; line-height:1.15; }
-body.ps-app .kd-prod { font-size:15px; font-weight:600; }
-body.ps-app .kd-meta { font-size:12px; color:var(--ps-muted); }
-body.ps-app .kd-card .ps-btn { margin-top:auto; width:100%; }
-</style>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><?php echo htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8'); ?></title>
+<?php ps_head(); ?>
+</head>
+<body class="ps-app">
+<?php ps_open($pageTitle); ?>
+    <h1><?php echo htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8'); ?></h1>
 <?php if (!$on): ?>
     <div class="ps-alert">Tabs are turned off. An admin enables them under Receipts → Receipt settings.</div>
 <?php else: ?>
-    <p class="ps-lead">Orders sent from Restaurant POS appear here. Bump Queued → Firing → Ready → Served.</p>
+    <p class="ps-page-lead">Orders sent from Restaurant POS appear here. Bump Queued → Firing → Ready → Served.</p>
     <div class="kd-bar">
         <button type="button" class="ps-btn ps-btn-outline" id="kdRefresh">Refresh</button>
-        <span class="kd-sum" id="kdSum"></span>
+        <div class="kd-stats" id="kdSum" aria-live="polite"></div>
         <?php if (strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'kitchen') !== 0): /* 2026-12-06: Kitchen role stays on the board */ ?>
             <a class="ps-btn ps-btn-outline" href="tabs.php"><?php echo (($_SESSION['ps_service_mode'] ?? '') === 'restaurant') ? 'Restaurant POS' : 'Tabs &amp; Tables'; ?></a>
         <?php endif; ?>
     </div>
-    <div class="kd-bar" id="kdCourses"></div>
+    <div class="tb-chips kd-courses" id="kdCourses" role="group" aria-label="Courses" style="margin:0 0 14px"></div>
     <p class="pay-error" id="kdError" role="alert" hidden></p>
     <div class="kd-grid" id="kdGrid"></div>
 <script>
@@ -86,11 +84,12 @@ const KD = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
             const ks = t.kitchen_status || 'QUEUED';
             if (ks === 'READY') rd++; else if (ks === 'FIRING') f++; else q++;
         });
-        document.getElementById('kdSum').textContent = q + ' queued · ' + f + ' firing · ' + rd + ' ready';
+        document.getElementById('kdSum').innerHTML = [['queued', 'Queued', q], ['firing', 'Firing', f], ['ready', 'Ready', rd]]
+            .map(([k, l, n]) => '<div class="kd-stat is-' + k + '"><b>' + n + '</b><span>' + l + '</span></div>').join('');
         const courses = [...new Set(tickets.map(t => t.course || 'Other'))].sort((a, b) => a.localeCompare(b));
         const bar = document.getElementById('kdCourses');
-        bar.innerHTML = '<button type="button" class="ps-btn ps-btn-outline ps-btn-sm" data-course="">All courses</button>'
-            + courses.map(c => '<button type="button" class="ps-btn ps-btn-outline ps-btn-sm" data-course="' + esc(c) + '">' + esc(c) + '</button>').join('');
+        bar.innerHTML = '<button type="button" class="tb-chip' + (course === '' ? ' is-on' : '') + '" data-course="">All courses</button>'
+            + courses.map(c => '<button type="button" class="tb-chip' + (course === c ? ' is-on' : '') + '" data-course="' + esc(c) + '">' + esc(c) + '</button>').join('');
         bar.querySelectorAll('[data-course]').forEach(btn => btn.addEventListener('click', () => { course = btn.getAttribute('data-course') || ''; load(); }));
         const grid = document.getElementById('kdGrid');
         if (!tickets.length) {
@@ -100,14 +99,16 @@ const KD = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
         grid.innerHTML = tickets.map(t => {
             const ks = t.kitchen_status || 'QUEUED';
             const can = ks !== 'SERVED' && ks !== 'VOID';
+            // 2026-12-06 Behance-style ticket: table badge, tab · course · round, status pill, the dish big with its quantity, the note highlighted.
+            const tbl = String(t.table || '').trim();
+            const badge = (!tbl || /^walk/i.test(tbl)) ? 'WI' : tbl.split('·')[0].trim().slice(0, 4);
             return '<div class="kd-card is-' + tone(ks) + '">'
-                + '<div class="kd-table">' + esc(t.table) + '</div>'
-                + '<div class="kd-meta">' + esc(t.tab_no) + '</div>'
-                + '<div class="kd-meta">' + esc(t.course) + '</div>'
-                + '<div class="kd-prod">' + esc(t.product) + '</div>'
-                + '<div class="kd-meta">' + esc(t.quantity) + (t.sell_unit ? ' ' + esc(t.sell_unit) : '') + ' · R' + esc(t.round) + ' · ' + esc(label(ks)) + '</div>'
-                + (t.note ? '<div class="kd-meta">* ' + esc(t.note) + '</div>' : '')
-                + (can ? '<button type="button" class="ps-btn ps-btn-default" data-bump="' + esc(t.line_uuid) + '" data-tab="' + esc(t.tab_uuid) + '">' + esc(bumpLabel(ks)) + '</button>' : '')
+                + '<div class="kd-head"><span class="tb-badge">' + esc(badge) + '</span>'
+                + '<span class="kd-head-text"><strong>' + esc(badge === 'WI' ? 'Walk-in' : 'Table ' + tbl) + '</strong><small>' + esc(t.tab_no) + ' · ' + esc(t.course || 'Other') + ' · R' + esc(t.round) + '</small></span>'
+                + '<span class="kd-pill">' + esc(label(ks)) + '</span></div>'
+                + '<div class="kd-prod"><span class="kd-qty">' + esc(t.quantity) + (t.sell_unit ? ' ' + esc(t.sell_unit) : '') + '</span>' + esc(t.product) + '</div>'
+                + (t.note ? '<div class="kd-note">' + esc(t.note) + '</div>' : '')
+                + (can ? '<button type="button" class="ps-btn ps-btn-default kd-bump" data-bump="' + esc(t.line_uuid) + '" data-tab="' + esc(t.tab_uuid) + '">' + esc(bumpLabel(ks)) + '</button>' : '')
                 + '</div>';
         }).join('');
         grid.querySelectorAll('[data-bump]').forEach(btn => btn.addEventListener('click', async () => {
@@ -122,4 +123,6 @@ const KD = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
 })();
 </script>
 <?php endif; ?>
-<?php ps_layout_end(); ?>
+<?php ps_close(); mysqli_close($conn); ?>
+</body>
+</html>
