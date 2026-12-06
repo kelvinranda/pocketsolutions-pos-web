@@ -46,7 +46,9 @@ body.ps-app .kd-card .ps-btn { margin-top:auto; width:100%; }
     <div class="kd-bar">
         <button type="button" class="ps-btn ps-btn-outline" id="kdRefresh">Refresh</button>
         <span class="kd-sum" id="kdSum"></span>
-        <a class="ps-btn ps-btn-outline" href="tabs.php"><?php echo (($_SESSION['ps_service_mode'] ?? '') === 'restaurant') ? 'Restaurant POS' : 'Tabs &amp; Tables'; ?></a>
+        <?php if (strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'kitchen') !== 0): /* 2026-12-06: Kitchen role stays on the board */ ?>
+            <a class="ps-btn ps-btn-outline" href="tabs.php"><?php echo (($_SESSION['ps_service_mode'] ?? '') === 'restaurant') ? 'Restaurant POS' : 'Tabs &amp; Tables'; ?></a>
+        <?php endif; ?>
     </div>
     <div class="kd-bar" id="kdCourses"></div>
     <p class="pay-error" id="kdError" role="alert" hidden></p>

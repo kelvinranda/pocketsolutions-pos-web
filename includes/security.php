@@ -48,7 +48,8 @@ function psSecurityValidateLoginId(string $raw): array
 function psSecurityAllowedLevels(): array
 {
     // Phase 17: Supervisor + Management (role names compared case-insensitively everywhere).
-    return ['admin', 'Till', 'Admin', 'Supervisor', 'Management'];
+    // 2026-12-06: Kitchen — sees only the Kitchen board (kitchen.php); page_access.php and tabs_api.php keep it there.
+    return ['admin', 'Till', 'Admin', 'Supervisor', 'Management', 'Kitchen'];
 }
 
 function psSecurityNormalizeLevel(string $raw): string
@@ -66,7 +67,16 @@ function psSecurityNormalizeLevel(string $raw): string
     if (strcasecmp($raw, 'management') === 0) {
         return 'Management';
     }
+    if (strcasecmp($raw, 'kitchen') === 0) {
+        return 'Kitchen';
+    }
     return $raw;
+}
+
+/** 2026-12-06: the Kitchen role (Kitchen board only). */
+function psSecurityIsKitchenLevel(string $raw): bool
+{
+    return strcasecmp(trim($raw), 'kitchen') === 0;
 }
 
 function psSecurityLevelIsAllowed(string $raw): bool

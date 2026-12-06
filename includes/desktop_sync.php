@@ -713,6 +713,10 @@ function psDtPushTab(mysqli $conn, array $till, array $ev, string $uuid, string 
     if ($user === null) {
         return ['status' => 'rejected', 'error' => 'Tab action by ' . $by . ' who is not a user of this company.'];
     }
+    // 2026-12-06: a Kitchen user only moves items along the Kitchen board.
+    if (strcasecmp(trim((string)$user['level']), 'kitchen') === 0 && $type !== 'tab_kitchen') {
+        return ['status' => 'rejected', 'error' => 'Kitchen users can only update the Kitchen board (' . $type . ' by ' . $by . ').'];
+    }
     $sessionId = 0;
     // Cash goes into a till session's drawer: wait for that session. A card payment may be taken with no till open.
     if (in_array($type, ['tab_pay', 'tab_reverse'], true) && (trim((string)($ev['session_uuid'] ?? '')) !== '' || strtoupper((string)($ev['method'] ?? '')) === 'CASH')) {

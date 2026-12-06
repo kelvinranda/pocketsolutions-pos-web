@@ -118,13 +118,23 @@ if (!function_exists('psPageAccessEnforce')) {
         ]);
     }
 
+    /** 2026-12-06: the Kitchen role's pages (tabs_api.php itself lets it use only kitchen_board / bump_kitchen). */
+    function psPageAccessKitchenPages(): array
+    {
+        return ['kitchen.php', 'tabs_api.php', 'change_password.php', 'session_status.php'];
+    }
+
     /**
-     * Pages allowed for a non-admin level (case-insensitive): Till | Supervisor | Management.
+     * Pages allowed for a non-admin level (case-insensitive): Till | Supervisor | Management | Kitchen.
      * 2026-11-02: selling pages for everyone, plus what the company's admin allows that role (includes/role_permissions.php).
      * The menus use the same list, so people only see what they may open.
      */
     function psPageAccessPagesForLevel(string $level): array
     {
+        // 2026-12-06: Kitchen — the Kitchen board and its JSON only (no selling, cash, receipts or reports).
+        if (strcasecmp(trim($level), 'kitchen') === 0) {
+            return psPageAccessKitchenPages();
+        }
         require_once __DIR__ . '/role_permissions.php';
         return array_values(array_unique(array_merge(psPageAccessTillPages(), psRolePermPagesFor($level))));
     }
@@ -158,7 +168,9 @@ if (!function_exists('psPageAccessEnforce')) {
         echo '<h1 style="font-size:1.4rem">Not available for your account</h1><p>' . $safe . '</p>';
         $back = (function_exists('psPlatformSessionIsSuperAdmin') && psPlatformSessionIsSuperAdmin())
             ? (psPlatformIsActing() ? '<a href="admin_dashboard.php">Back to Admin Home</a>' : '<a href="platform.php">Back to companies</a>')
-            : '<a href="ajax_pos.php">Back to the POS</a>';
+            : (strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'kitchen') === 0
+                ? '<a href="kitchen.php">Back to the Kitchen board</a>'
+                : '<a href="ajax_pos.php">Back to the POS</a>');
         echo '<p>' . $back . '</p></div></body></html>';
         exit;
     }

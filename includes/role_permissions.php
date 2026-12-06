@@ -85,6 +85,9 @@ function psRolePermRole(string $level): string
     if ($l === 'manager') {
         return 'management';
     }
+    if ($l === 'kitchen') {
+        return 'kitchen'; // 2026-12-06: no role permissions at all (Kitchen board only)
+    }
     return 'till';
 }
 
@@ -184,6 +187,9 @@ function psRolePermAllowed(string $level, string $key, ?string $company = null, 
     $role = psRolePermRole($level);
     if ($role === 'admin') {
         return true;
+    }
+    if ($role === 'kitchen') {
+        return false;
     }
     if ($company === null) {
         $company = (string)($_SESSION['the_company'] ?? '');

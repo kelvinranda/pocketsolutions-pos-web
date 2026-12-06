@@ -39,6 +39,10 @@ if ($ctx['branch'] === '') {
     $out(['ok' => false, 'error' => 'Choose a working branch first.']);
 }
 $a = (string)($_POST['action'] ?? '');
+// 2026-12-06: the Kitchen role reads the board and bumps items — nothing else (no orders, money or tables).
+if (strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'kitchen') === 0 && !in_array($a, ['kitchen_board', 'bump_kitchen'], true)) {
+    $out(['ok' => false, 'error' => 'The Kitchen role can only use the Kitchen board.'], 403);
+}
 if ($a !== 'set_enabled' && !psTabsEnabled($conn, $ctx['company'])) {
     $out(['ok' => false, 'error' => 'Tabs are turned off for this company (Receipts page, Receipt settings).']);
 }

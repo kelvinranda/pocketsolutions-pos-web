@@ -100,6 +100,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $conn) {
                 header('Location: platform.php');
             } elseif ($level === 'admin') {
                 header('Location: admin_dashboard.php');
+            } elseif ($level === 'kitchen') {
+                header('Location: kitchen.php'); // 2026-12-06: Kitchen role
             } else {
                 header('Location: ajax_pos.php');
             }

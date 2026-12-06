@@ -156,7 +156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $v = static fn (string $k): string => htmlspecialchars((string)($_POST[$k] ?? ''), ENT_QUOTES, 'UTF-8');
 $postedLevel = (string)($_POST['level'] ?? 'Till');
 $postedBranch = (string)($_POST['branch'] ?? '');
-$levels = ['Till' => 'Till', 'Supervisor' => 'Supervisor', 'Management' => 'Management', 'admin' => 'Admin'];
+$levels = ['Till' => 'Till', 'Kitchen' => 'Kitchen (Kitchen board only)', 'Supervisor' => 'Supervisor', 'Management' => 'Management', 'admin' => 'Admin'];
 ?>
 <div class="cu-wrap">
     <h1>Create User</h1>
