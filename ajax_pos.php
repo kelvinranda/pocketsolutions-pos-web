@@ -1207,9 +1207,14 @@ function renderGrid() {
         const available = ledgerText(p.ledger_qty);
         const stockHtml = available === null ? '' : '<div class="pstock">Stock: ' + escapeHtml(p.stock_text || (available + (p.measure && p.unit ? ' ' + p.unit : ''))) + '</div>';
         // 2026-12-06 (Behance dish card): a picture area in the category colour with the dish initials, and "No stock" on it.
-        const dishHtml = document.body.classList.contains('ps-menu-bar')
+        // 2026-12-07: the item's photo when it has one (any POS); otherwise the initials on a restaurant menu.
+        const noStock = available !== null && Number(available) <= 0 ? '<em>No stock</em>' : '';
+        const dishHtml = p.photo
+            ? '<div class="pimg has-photo"><img src="item_photo.php?id=' + encodeURIComponent(p.product_id) + '&amp;v=' + encodeURIComponent(p.photo)
+              + '" alt="" loading="lazy" decoding="async">' + noStock + '</div>'
+            : document.body.classList.contains('ps-menu-bar')
             ? '<div class="pimg" style="--pc:' + escapeHtml(catColor(p.category || '')) + '"><span>' + escapeHtml(dishInitials(p.display_name || p.product)) + '</span>'
-              + (available !== null && Number(available) <= 0 ? '<em>No stock</em>' : '') + '</div>'
+              + noStock + '</div>'
             : '';
         return '<div class="pcard' + (p.packs && p.packs.length ? ' pcard-packs' : '') + (dishHtml ? ' pcard-dish' : '') + '">' + dishHtml +
             '<div><div class="pname">' + escapeHtml(p.display_name || p.product) + '</div>' +

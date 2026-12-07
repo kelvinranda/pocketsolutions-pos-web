@@ -85,6 +85,9 @@ $sessionBranchCheck = psRequireSessionProductBranch($conn);
 // 2026-11-02: company role permissions (admin always both).
 $permItems = psRolePermSession('items_manage', $conn);
 $permPrices = psRolePermSession('prices_edit', $conn);
+// 2026-12-07: item photos (thumbnail beside the name; the Photo button uploads one).
+require_once __DIR__ . '/includes/product_photos.php';
+$photoMap = psPhotoVersions($conn, trim((string)($_SESSION['the_company'] ?? '')));
 $branch = $sessionBranchCheck['ok'] ? (string)$sessionBranchCheck['branch'] : '';
 
 /** Query string of the current list view (filters, sort, page) with overrides. */
@@ -558,7 +561,7 @@ $sortLink = static function (string $key, string $label) use ($sort, $dir, $list
                         <?php $isActive = $item['status'] === PS_PRODUCT_STATUS_ACTIVE; ?>
                         <tr data-ps-product="<?php echo $h($item['product_id'] . ' ' . $item['product'] . ' ' . $item['barcode']); ?>" data-item-row="<?php echo (int)$item['id']; ?>" data-item="<?php echo $h(json_encode($item)); ?>">
                             <td class="col-id"><span class="ps-cell-clip" title="<?php echo $h($item['product_id']); ?>"><?php echo $h($item['product_id']); ?></span></td>
-                            <td class="col-product" data-f="product" data-item-edit="<?php echo (int)$item['id']; ?>"><?php echo $h($item['product']); ?></td>
+                            <td class="col-product" data-f="product" data-item-edit="<?php echo (int)$item['id']; ?>"><?php $pv = $photoMap[(string)$item['product_id']] ?? ''; if ($pv !== ''): ?><img class="il-thumb" src="item_photo.php?id=<?php echo rawurlencode((string)$item['product_id']); ?>&amp;v=<?php echo $h($pv); ?>" alt="" loading="lazy"><?php endif; ?><?php echo $h($item['product']); ?></td>
                             <td class="col-barcode" data-f="barcode"><?php echo $h($item['barcode']); ?></td>
                             <td class="col-money num" data-f="price"><?php echo $h($item['price']); ?></td>
                             <td class="col-money num" data-f="cost_price"><?php echo $h($item['cost_price']); ?></td>
@@ -574,6 +577,7 @@ $sortLink = static function (string $key, string $label) use ($sort, $dir, $list
                             </td>
                             <td class="col-actions nowrap">
                                 <button type="button" class="ps-btn ps-btn-outline ps-btn-sm" data-item-edit="<?php echo (int)$item['id']; ?>">Edit</button>
+                                <?php if ($permItems): ?><button type="button" class="ps-btn ps-btn-outline ps-btn-sm" data-photo-id="<?php echo $h($item['product_id']); ?>" data-photo-name="<?php echo $h($item['product']); ?>" data-photo-v="<?php echo $h($photoMap[(string)$item['product_id']] ?? ''); ?>">Photo</button><?php endif; ?>
                                 <div class="ps-action-menu">
                                     <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm ps-btn-icon" data-ps-action-toggle aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋯</button>
                                     <div class="ps-action-menu-panel" role="menu" hidden>
@@ -910,6 +914,101 @@ $sortLink = static function (string $key, string $label) use ($sort, $dir, $list
     });
 })();
 </script>
-<?php ps_close(); ?>
+<!-- 2026-12-07: item photo — the browser shrinks the picture (640 px, JPEG) before it is sent -->
+<dialog class="ps-dialog" id="photoDialog" aria-labelledby="photoTitle">
+    <h2 id="photoTitle" style="margin-top:0">Photo</h2>
+    <p class="ps-muted" style="margin:0 0 10px">Shown on the POS item card. JPEG, PNG or WebP; it is resized before upload.</p>
+    <div class="il-photo-box"><img id="photoPreview" alt="" hidden><span id="photoNone" class="ps-muted">No photo yet</span></div>
+    <input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp" class="ps-input" style="margin-top:10px">
+    <p class="pay-error" id="photoError" role="alert" hidden></p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button type="button" class="ps-btn ps-btn-default" id="photoSave">Upload photo</button>
+        <button type="button" class="ps-btn ps-btn-outline" id="photoRemove">Remove photo</button>
+        <button type="button" class="ps-btn ps-btn-ghost" id="photoClose">Close</button>
+    </div>
+</dialog>
+<style>
+body.ps-app .il-thumb { width: 28px; height: 28px; object-fit: cover; border-radius: 6px; vertical-align: middle; margin-right: 8px; }
+body.ps-app .il-photo-box { display: grid; place-items: center; width: 100%; max-width: 360px; aspect-ratio: 4 / 3; border-radius: 12px; border: 1px dashed var(--ps-line-strong, #999); overflow: hidden; }
+body.ps-app .il-photo-box img { width: 100%; height: 100%; object-fit: cover; }
+</style>
+<script>
+(function () {
+    const dlg = document.getElementById('photoDialog');
+    if (!dlg) return;
+    const csrf = <?php echo json_encode(psCsrfToken()); ?>;
+    const $ = (id) => document.getElementById(id);
+    let id = '', btn = null;
+    const err = (m) => { $('photoError').textContent = m || ''; $('photoError').hidden = !m; };
+    const show = (url) => { $('photoPreview').hidden = !url; $('photoNone').hidden = !!url; if (url) $('photoPreview').src = url; };
+    document.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-photo-id]');
+        if (!b) return;
+        btn = b; id = b.dataset.photoId; err(''); $('photoFile').value = '';
+        $('photoTitle').textContent = 'Photo — ' + b.dataset.photoName;
+        show(b.dataset.photoV ? 'item_photo.php?id=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(b.dataset.photoV) : '');
+        $('photoRemove').hidden = !b.dataset.photoV;
+        dlg.showModal();
+    });
+    $('photoClose').addEventListener('click', () => dlg.close());
+    // Shrink to at most 640 px on the long side, JPEG ~0.82 (keeps uploads small; the server needs no image library).
+    function shrink(file) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+                const max = 640, k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+                const c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(img.naturalWidth * k));
+                c.height = Math.max(1, Math.round(img.naturalHeight * k));
+                const g = c.getContext('2d');
+                g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+                g.drawImage(img, 0, 0, c.width, c.height);
+                URL.revokeObjectURL(img.src);
+                c.toBlob((b) => b ? resolve(b) : reject(new Error('shrink')), 'image/jpeg', 0.82);
+            };
+            img.onerror = () => reject(new Error('That file is not a picture this browser can open.'));
+            img.src = URL.createObjectURL(file);
+        });
+    }
+    async function send(fd) {
+        fd.append('csrf_token', csrf);
+        fd.append('id', id);
+        const r = await fetch('item_photo.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+        return r.json();
+    }
+    function done(version) {
+        if (btn) btn.dataset.photoV = version || '';
+        const row = btn && btn.closest('tr');
+        const cell = row && row.querySelector('.col-product');
+        if (cell) {
+            let th = cell.querySelector('.il-thumb');
+            if (version) {
+                if (!th) { th = document.createElement('img'); th.className = 'il-thumb'; th.alt = ''; cell.prepend(th); }
+                th.src = 'item_photo.php?id=' + encodeURIComponent(id) + '&v=' + version;
+            } else if (th) th.remove();
+        }
+        dlg.close();
+    }
+    $('photoSave').addEventListener('click', async () => {
+        err('');
+        const f = $('photoFile').files[0];
+        if (!f) { err('Choose a photo first.'); return; }
+        const b = $('photoSave'); b.disabled = true;
+        try {
+            const blob = await shrink(f);
+            const fd = new FormData(); fd.append('action', 'upload'); fd.append('photo', blob, 'photo.jpg');
+            const r = await send(fd);
+            r.ok ? done(r.version) : err(r.error || 'The photo could not be saved.');
+        } catch (e) { err(e.message === 'shrink' ? 'The photo could not be prepared.' : e.message); }
+        b.disabled = false;
+    });
+    $('photoRemove').addEventListener('click', async () => {
+        if (!confirm('Remove this photo? The POS shows the item without a picture.')) return;
+        const fd = new FormData(); fd.append('action', 'remove');
+        const r = await send(fd);
+        r.ok ? done('') : err(r.error || 'The photo could not be removed.');
+    });
+})();
+</script><?php ps_close(); ?>
 </body>
 </html>

@@ -44,6 +44,7 @@ if (!function_exists('psPageAccessEnforce')) {
             'ajax_pos_discard_cart.php',
             'ajax_pos_ticket_review.php',     // 2026-10-24: read-only ticket priced on the server
             'fetch_pos_catalog.php',
+            'item_photo.php',                // 2026-12-07: item photos on the POS (upload checks items_manage itself)
             'submit_sale2.php',
             // 2026-10-17: quotations — all staff (price changes on a quote need Supervisor+, checked in the page).
             'quotations.php',
@@ -122,7 +123,7 @@ if (!function_exists('psPageAccessEnforce')) {
      *  tabs.php); no submit_sale2.php, receipts, refunds or cash pages; tabs_api.php refuses settle / reopen for waiters. */
     function psPageAccessWaiterPages(): array
     {
-        return ['tabs.php', 'tabs_api.php', 'kitchen.php', 'ajax_pos.php', 'fetch_pos_catalog.php', 'ajax_pos_barcode.php',
+        return ['tabs.php', 'tabs_api.php', 'kitchen.php', 'ajax_pos.php', 'fetch_pos_catalog.php', 'item_photo.php', 'ajax_pos_barcode.php',
             'ajax_pos_discard_cart.php', 'session_status.php', 'session_check.php', 'change_password.php'];
     }
 

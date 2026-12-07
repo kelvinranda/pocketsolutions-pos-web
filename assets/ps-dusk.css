@@ -1646,3 +1646,8 @@ html[data-theme] body.ps-pos .top .top-back { flex: 0 0 auto; width: auto; min-w
 html[data-theme] body.ps-pos .order-actions .btn.tab-send, html[data-theme] body.ps-pos .order-actions .btn.tab-send:hover:not(:disabled) { background: var(--ps-yellow); border-color: var(--ps-yellow); color: var(--ps-yellow-ink); }
 body.ps-app .tb-table.is-open .tb-badge, body.ps-app .tb-table.is-paid .tb-badge { color: var(--ps-bg); }
 html[data-theme] body.ps-app .kd-card.is-firing .kd-bump { color: var(--ps-bg); }
+
+/* 2026-12-07: item photos on POS cards (web). The picture fills the card's picture area; "No stock" sits on top. */
+html[data-theme] body.ps-pos .pimg.has-photo { overflow: hidden; background: var(--ps-card-2); height: 120px; }
+html[data-theme] body.ps-pos .pimg.has-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+html[data-theme] body.ps-pos.ps-menu-bar .pimg.has-photo { height: 132px; }

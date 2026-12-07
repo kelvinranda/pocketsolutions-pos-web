@@ -404,6 +404,8 @@ function psDtCatalogue(mysqli $conn, array $till): array
     mysqli_stmt_bind_param($stmt, 'ss', $branch, $company);
     mysqli_stmt_execute($stmt);
     $products = [];
+    require_once __DIR__ . '/product_photos.php';
+    $photos = psPhotoVersions($conn, $company); // 2026-12-07: the till downloads photos it does not have yet
     $res = mysqli_stmt_get_result($stmt);
     while ($r = mysqli_fetch_assoc($res)) {
         $group = psNormalizeCategoryField($r['button_category'] ?? '');
@@ -433,6 +435,7 @@ function psDtCatalogue(mysqli $conn, array $till): array
             'base_unit' => trim((string)($r['base_unit'] ?? '')),
             'packs' => array_map(static fn ($p) => ['id' => $p['id'], 'name' => $p['name'], 'factor' => $p['factor'],
                 'price' => $p['price'], 'barcode' => $p['barcode']], $packsBy[(string)$r['product_id']] ?? []),
+            'photo' => $photos[(string)$r['product_id']] ?? '',
         ];
     }
     mysqli_stmt_close($stmt);

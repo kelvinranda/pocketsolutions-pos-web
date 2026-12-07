@@ -148,6 +148,12 @@ if ($products && $branch !== '') {
     }
 }
 if ($products && $company !== '') {
+    // 2026-12-07: item photos (version for the URL; '' = none).
+    require_once __DIR__ . '/includes/product_photos.php';
+    $photos = psPhotoVersions($conn, $company);
+    foreach ($products as $index => $product) {
+        $products[$index]['photo'] = $photos[(string)$product['product_id']] ?? '';
+    }
     $packsBy = psPackListForCompany($conn, $company, true);
     foreach ($products as $index => $product) {
         $packs = $packsBy[(string)$product['product_id']] ?? [];
