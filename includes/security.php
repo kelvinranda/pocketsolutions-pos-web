@@ -49,7 +49,8 @@ function psSecurityAllowedLevels(): array
 {
     // Phase 17: Supervisor + Management (role names compared case-insensitively everywhere).
     // 2026-12-06: Kitchen — sees only the Kitchen board (kitchen.php); page_access.php and tabs_api.php keep it there.
-    return ['admin', 'Till', 'Admin', 'Supervisor', 'Management', 'Kitchen'];
+    // 2026-12-07: Waiter — Restaurant POS, Kitchen and adding to tabs; no quick sales, cash pages or finalising.
+    return ['admin', 'Till', 'Admin', 'Supervisor', 'Management', 'Kitchen', 'Waiter'];
 }
 
 function psSecurityNormalizeLevel(string $raw): string
@@ -70,6 +71,9 @@ function psSecurityNormalizeLevel(string $raw): string
     if (strcasecmp($raw, 'kitchen') === 0) {
         return 'Kitchen';
     }
+    if (strcasecmp($raw, 'waiter') === 0) {
+        return 'Waiter';
+    }
     return $raw;
 }
 
@@ -77,6 +81,12 @@ function psSecurityNormalizeLevel(string $raw): string
 function psSecurityIsKitchenLevel(string $raw): bool
 {
     return strcasecmp(trim($raw), 'kitchen') === 0;
+}
+
+/** 2026-12-07: the Waiter role (tabs: seat, order, send, bill, take payments and tips; no finalising). */
+function psSecurityIsWaiterLevel(string $raw): bool
+{
+    return strcasecmp(trim($raw), 'waiter') === 0;
 }
 
 function psSecurityLevelIsAllowed(string $raw): bool

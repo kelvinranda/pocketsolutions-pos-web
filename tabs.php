@@ -48,6 +48,7 @@ $cfg = [
     'waiters' => psTabWaiters($conn, $company, (string)$ctx['branch'], (string)$ctx['user']),
     'service_mode' => $serviceMode,
     'is_floor' => $isFloor,
+    'isWaiter' => strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'waiter') === 0, // 2026-12-07: no Finalise
 ];
 $pageTitle = $isFloor ? 'Restaurant POS' : 'Tabs & Tables';
 ?>
@@ -317,7 +318,7 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
             A.push(['Add items', 'add', 'ps-btn-default']);
             A.push(['Print bill', 'bill', 'ps-btn-outline']);
             if (t.may.holder) {
-                A.push(['Finalise & close', 'settle', t.totals.balance_cents === 0 && t.totals.items > 0 ? 'ps-btn-default' : 'ps-btn-outline']);
+                if (!TB.isWaiter) A.push(['Finalise & close', 'settle', t.totals.balance_cents === 0 && t.totals.items > 0 ? 'ps-btn-default' : 'ps-btn-outline']);
                 if (t.may.move) A.push(['Move table', 'transfer', 'ps-btn-outline'], ['Merge tab', 'merge', 'ps-btn-outline']);
                 if (t.may.manage) A.push(['Discount', 'discount', 'ps-btn-outline'], ['Cancel tab', 'cancel', 'ps-btn-ghost']);
             } else {
@@ -327,7 +328,10 @@ const TB = <?php echo json_encode($cfg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_A
             if (t.may.reopen) A.push(['Reopen', 'reopen', 'ps-btn-outline']);
             t.settlements.forEach((s) => A.push(['Receipt ' + s.invoice, 'receipt:' + s.invoice, 'ps-btn-outline']));
         }
-        $('tbActions').innerHTML = A.map(([label, act, cls]) => '<button type="button" class="ps-btn ' + cls + ' ps-btn-sm" data-act="' + esc(act) + '">' + esc(label) + '</button>').join(' ');
+        // 2026-12-07: a waiter sees who finalises once the tab is paid.
+        $('tbActions').dataset.waiterHint = (TB.isWaiter && open && t.totals.balance_cents === 0 && t.totals.items > 0) ? '1' : '';
+        $('tbActions').innerHTML = A.map(([label, act, cls]) => '<button type="button" class="ps-btn ' + cls + ' ps-btn-sm" data-act="' + esc(act) + '">' + esc(label) + '</button>').join(' ')
+            + ($('tbActions').dataset.waiterHint ? '<span class="ps-alert ps-alert-success" style="display:inline-block;margin:0;padding:6px 10px">Paid in full. Ask a cashier or supervisor to finalise.</span>' : '');
         const rounds = {};
         t.lines.forEach((l) => { (rounds[l.round] = rounds[l.round] || []).push(l); });
         $('tbLines').innerHTML = Object.keys(rounds).length ? Object.keys(rounds).map((r) => '<h3 class="tb-h3">Round ' + esc(r) + '</h3><table class="ps-table"><tbody>'

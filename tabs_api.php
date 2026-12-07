@@ -43,6 +43,10 @@ $a = (string)($_POST['action'] ?? '');
 if (strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'kitchen') === 0 && !in_array($a, ['kitchen_board', 'bump_kitchen'], true)) {
     $out(['ok' => false, 'error' => 'The Kitchen role can only use the Kitchen board.'], 403);
 }
+// 2026-12-07: waiters take payments and tips but do not finalise, reopen or set up tables.
+if (strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'waiter') === 0 && in_array($a, ['settle', 'reopen', 'set_enabled', 'table_save'], true)) {
+    $out(['ok' => false, 'error' => 'A cashier or supervisor does this.'], 403);
+}
 if ($a !== 'set_enabled' && !psTabsEnabled($conn, $ctx['company'])) {
     $out(['ok' => false, 'error' => 'Tabs are turned off for this company (Receipts page, Receipt settings).']);
 }

@@ -88,6 +88,9 @@ function psRolePermRole(string $level): string
     if ($l === 'kitchen') {
         return 'kitchen'; // 2026-12-06: no role permissions at all (Kitchen board only)
     }
+    if ($l === 'waiter') {
+        return 'waiter'; // 2026-12-07: no role permissions (voids, discounts, moves need a supervisor)
+    }
     return 'till';
 }
 
@@ -188,7 +191,7 @@ function psRolePermAllowed(string $level, string $key, ?string $company = null, 
     if ($role === 'admin') {
         return true;
     }
-    if ($role === 'kitchen') {
+    if ($role === 'kitchen' || $role === 'waiter') {
         return false;
     }
     if ($company === null) {

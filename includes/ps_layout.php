@@ -354,7 +354,12 @@ if (!function_exists('ps_session')) {
             'refund.php',
         ];
         $filtered = [];
+        // 2026-12-07: a waiter reaches the POS only from a tab ("Add items"), not from the menu.
+        $isWaiterNav = strcasecmp(trim((string)($session['level'] ?? '')), 'waiter') === 0;
         foreach ($all as $item) {
+            if ($isWaiterNav && $item[0] === 'ajax_pos.php') {
+                continue;
+            }
             if (in_array($item[0], $tillAllow, true)) {
                 $filtered[] = $item;
             }

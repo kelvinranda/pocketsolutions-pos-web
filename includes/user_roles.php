@@ -23,7 +23,7 @@ if (is_file(__DIR__ . '/platform.php')) {
 /** Roles that can be given here, value => label, lowest first. */
 function psUserRoleChoices(): array
 {
-    return ['Kitchen' => 'Kitchen', 'Till' => 'Till', 'Supervisor' => 'Supervisor', 'Management' => 'Management', 'admin' => 'Admin'];
+    return ['Kitchen' => 'Kitchen', 'Waiter' => 'Waiter', 'Till' => 'Till', 'Supervisor' => 'Supervisor', 'Management' => 'Management', 'admin' => 'Admin'];
 }
 
 function psUserRoleLabel(string $level): string
@@ -98,7 +98,7 @@ function psUserRoleChange(mysqli $conn, string $company, int $userId, string $ne
     $choices = psUserRoleChoices();
     $new = psSecurityNormalizeLevel($newLevelRaw);
     if (!array_key_exists($new, $choices)) {
-        return ['ok' => false, 'error' => 'Choose Kitchen, Till, Supervisor, Management or Admin.'];
+        return ['ok' => false, 'error' => 'Choose Kitchen, Waiter, Till, Supervisor, Management or Admin.'];
     }
     if ($platform && $reason === '') {
         return ['ok' => false, 'error' => 'Give a reason (it is kept in the activity log).'];

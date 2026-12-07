@@ -1,6 +1,12 @@
 <?php
 require 'session_check.php';
 require 'pockets_config.php';
+// 2026-12-07: a waiter uses this screen only to add items to a tab (tabs.php "Add items" opens it with ?tab=).
+if (strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'waiter') === 0
+    && !preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', (string)($_GET['tab'] ?? ''))) {
+    header('Location: tabs.php');
+    exit;
+}
 require_once __DIR__ . '/includes/sale_payment.php';
 require_once __DIR__ . '/includes/sale_cancel.php';
 require_once __DIR__ . '/includes/branch_access.php';

@@ -118,6 +118,14 @@ if (!function_exists('psPageAccessEnforce')) {
         ]);
     }
 
+    /** 2026-12-07: the Waiter role's pages. ajax_pos.php only for adding to a tab (it sends a waiter without one back to
+     *  tabs.php); no submit_sale2.php, receipts, refunds or cash pages; tabs_api.php refuses settle / reopen for waiters. */
+    function psPageAccessWaiterPages(): array
+    {
+        return ['tabs.php', 'tabs_api.php', 'kitchen.php', 'ajax_pos.php', 'fetch_pos_catalog.php', 'ajax_pos_barcode.php',
+            'ajax_pos_discard_cart.php', 'session_status.php', 'session_check.php', 'change_password.php'];
+    }
+
     /** 2026-12-06: the Kitchen role's pages (tabs_api.php itself lets it use only kitchen_board / bump_kitchen). */
     function psPageAccessKitchenPages(): array
     {
@@ -134,6 +142,9 @@ if (!function_exists('psPageAccessEnforce')) {
         // 2026-12-06: Kitchen — the Kitchen board and its JSON only (no selling, cash, receipts or reports).
         if (strcasecmp(trim($level), 'kitchen') === 0) {
             return psPageAccessKitchenPages();
+        }
+        if (strcasecmp(trim($level), 'waiter') === 0) {
+            return psPageAccessWaiterPages();
         }
         require_once __DIR__ . '/role_permissions.php';
         return array_values(array_unique(array_merge(psPageAccessTillPages(), psRolePermPagesFor($level))));
@@ -166,11 +177,16 @@ if (!function_exists('psPageAccessEnforce')) {
         echo '<link rel="stylesheet" href="assets/ps-theme.css"></head><body class="ps-app">';
         echo '<div style="max-width:460px;margin:15vh auto;padding:0 16px;text-align:center;font-family:system-ui,sans-serif">';
         echo '<h1 style="font-size:1.4rem">Not available for your account</h1><p>' . $safe . '</p>';
-        $back = (function_exists('psPlatformSessionIsSuperAdmin') && psPlatformSessionIsSuperAdmin())
-            ? (psPlatformIsActing() ? '<a href="admin_dashboard.php">Back to Admin Home</a>' : '<a href="platform.php">Back to companies</a>')
-            : (strcasecmp(trim((string)($_SESSION['level'] ?? '')), 'kitchen') === 0
-                ? '<a href="kitchen.php">Back to the Kitchen board</a>'
-                : '<a href="ajax_pos.php">Back to the POS</a>');
+        $lvl = strtolower(trim((string)($_SESSION['level'] ?? '')));
+        if (function_exists('psPlatformSessionIsSuperAdmin') && psPlatformSessionIsSuperAdmin()) {
+            $back = psPlatformIsActing() ? '<a href="admin_dashboard.php">Back to Admin Home</a>' : '<a href="platform.php">Back to companies</a>';
+        } elseif ($lvl === 'kitchen') {
+            $back = '<a href="kitchen.php">Back to the Kitchen board</a>';
+        } elseif ($lvl === 'waiter') {
+            $back = '<a href="tabs.php">Back to Restaurant POS</a>'; // 2026-12-07
+        } else {
+            $back = '<a href="ajax_pos.php">Back to the POS</a>';
+        }
         echo '<p>' . $back . '</p></div></body></html>';
         exit;
     }

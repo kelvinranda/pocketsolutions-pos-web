@@ -714,6 +714,10 @@ function psDtPushTab(mysqli $conn, array $till, array $ev, string $uuid, string 
         return ['status' => 'rejected', 'error' => 'Tab action by ' . $by . ' who is not a user of this company.'];
     }
     // 2026-12-06: a Kitchen user only moves items along the Kitchen board.
+    // 2026-12-07: a Waiter never finalises or reopens a tab.
+    if (strcasecmp(trim((string)$user['level']), 'waiter') === 0 && in_array($type, ['tab_settle', 'tab_reopen'], true)) {
+        return ['status' => 'rejected', 'error' => 'Waiters cannot finalise or reopen a tab (' . $type . ' by ' . $by . ').'];
+    }
     if (strcasecmp(trim((string)$user['level']), 'kitchen') === 0 && $type !== 'tab_kitchen') {
         return ['status' => 'rejected', 'error' => 'Kitchen users can only update the Kitchen board (' . $type . ' by ' . $by . ').'];
     }
