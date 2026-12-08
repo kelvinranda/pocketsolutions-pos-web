@@ -1,0 +1,6 @@
+# Pass the Authorization header through to PHP (Apache + PHP-CGI/FPM drop it otherwise). 2026-12-07: phone tabs API.
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
