@@ -258,6 +258,11 @@ $fxRateLine = ($saleCur !== $fxSnap['base'] && $fxSnap['rate'] !== '') ? psFxRat
                         ? (float)$receipt_info['taxable_amount'] : $sumTaxable;
                     $storedTax = isset($receipt_info['tax_amount']) && is_numeric($receipt_info['tax_amount'])
                         ? (float)$receipt_info['tax_amount'] : $sumTax;
+                    $fiscalTax = psZimraReceiptTax($zimraRow); // 2026-12-12: a fiscal receipt shows the tax ZIMRA has
+                    if ($fiscalTax !== null) {
+                        $storedTax = $fiscalTax['tax'];
+                        $vatRates = array_fill_keys($fiscalTax['rates'], true);
+                    }
                     ?>
                     <?php if (abs((float)$storedTax) >= 0.005): // 2026-11-27 (owner): one VAT line (prices include VAT), only when charged ?>
                     <tr><td>VAT incl.<?php echo count($vatRates) === 1 ? ' (' . $esc((string)array_key_first($vatRates)) . '%)' : ''; ?></td><td class="num"><?php echo $esc($money($storedTax)); ?></td></tr>

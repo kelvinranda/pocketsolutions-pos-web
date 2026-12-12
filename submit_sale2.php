@@ -719,10 +719,17 @@ function psCompleteSale(mysqli $conn, array $post, ?array $tab = null): array
     }
     $receipt .= "--------------------------------\n";
     // 2026-11-27 (owner): prices include VAT; one line shows the VAT in everything sold, only when some was charged.
-    if (($cartSale['tax_data_status'] ?? '') === PS_TAX_STATUS_COMPLETE && $cartSale['tax_amount'] !== null
-        && abs((float)$cartSale['tax_amount']) >= 0.005) {
+    // 2026-12-12: a fiscal receipt shows the tax sent to ZIMRA (per rate), which can be a cent off the per-item total.
+    $receiptTax = $cartSale['tax_amount'];
+    $fiscalTax = psZimraReceiptTax($zimraReceiptRow);
+    if ($fiscalTax !== null) {
+        $receiptTax = $fiscalTax['tax'];
+        $vatRates = array_fill_keys($fiscalTax['rates'], true);
+    }
+    if (($cartSale['tax_data_status'] ?? '') === PS_TAX_STATUS_COMPLETE && $receiptTax !== null
+        && abs((float)$receiptTax) >= 0.005) {
         $receipt .= 'VAT incl.' . (count($vatRates) === 1 ? ' (' . array_key_first($vatRates) . '%)' : '') . ': '
-            . $money($cartSale['tax_amount']) . "\n";
+            . $money($receiptTax) . "\n";
     }
     if ($redeem['points'] > 0) {
         $receipt .= 'Points used: ' . $redeem['points'] . ' (-' . $money(psFxCentsToMoney((int)$redeem['discount_cents'])) . ")\n";

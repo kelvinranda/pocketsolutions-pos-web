@@ -333,6 +333,15 @@ $cl7 = psZimraDayClose($conn, $devRow, $SUP, 0);
 ok($cl7['ok'] && $cl7['status'] === 'CLOSED', 'day closes after the resend (' . ($cl7['error'] ?? '') . ')');
 ini_set('serialize_precision', (string)$oldPrec);
 
+// 2026-12-12 The printed VAT is ZIMRA's figure (per rate), not the sum of per-item rounding: 6 + 6 + 3 at 15.5% = 2.01
+$line = static fn (string $n, float $p): array => ['name' => $n, 'quantity' => 2, 'unitPrice' => $p, 'taxId' => 517, 'taxPercent' => 15.5, 'taxCode' => 'A'];
+$bt = psZimraBuildReceipt(['deviceId' => 99901, 'receiptType' => 'FiscalInvoice', 'currency' => 'USD', 'receiptCounter' => 1, 'receiptGlobalNo' => 1,
+    'invoiceNo' => '1', 'date' => date('Y-m-d\\TH:i:s'), 'lines' => [$line('Rice and chicken', 3.0), $line('Sharwama', 3.0), $line('Minute Maid', 1.5)],
+    'payments' => [['Cash', 15.0]], 'privateKeyPem' => $gen['private_key']]);
+$ft = psZimraReceiptTax(['request_json' => psZimraJson($bt['receipt'] ?? [])]);
+ok($ft !== null && $ft['tax'] === 2.01 && $ft['rates'] === ['15.5'], 'printed VAT on 15.00 is 2.01 at 15.5%, as sent to ZIMRA');
+ok(psZimraReceiptTax(null) === null, 'sale without a fiscal receipt keeps the till tax');
+
 // Branch without a device is not affected
 $other = psZimraDeviceForBranch($conn, 'Westlea sports bar');
 ok($other === null, 'other branches have no device → sales there are not fiscalised');

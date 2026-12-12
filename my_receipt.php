@@ -18,6 +18,7 @@ require_once __DIR__ . '/includes/cash_controls.php';
 require_once __DIR__ . '/includes/receipt_reprint.php';
 require_once __DIR__ . '/includes/branch_access.php';
 require_once __DIR__ . '/includes/tax.php';
+require_once __DIR__ . '/includes/zimra.php';
 
 mysqli_report(MYSQLI_REPORT_OFF);
 ini_set('display_errors', '0');
@@ -424,6 +425,8 @@ if ($invoice_number) {
                 </thead>
                 <tbody>';
 
+        // 2026-12-12: a fiscalised sale shows the tax ZIMRA has; the per-item figures (rounded one by one) are left out.
+        $fiscalTax = psZimraReceiptTax(psZimraReceiptForSale($conn, (string)$invoice_number, (string)($receipt_info['branch'] ?? '')));
         $headerTaxStatus = strtoupper(trim((string)($receipt_info['tax_data_status'] ?? PS_TAX_STATUS_LEGACY)));
         $sumTax = 0.0;
         $sumTaxable = 0.0;
@@ -454,7 +457,7 @@ if ($invoice_number) {
                 } elseif ($class === PS_TAX_CLASS_ZERO_RATED) {
                     $taxLabel = $esc($code . ' ZERO-RATED @ 0%');
                 } else {
-                    $taxLabel = $esc($code . ' ' . $class . ' @ ' . $rate) . '<br>' . $money($taxAmt);
+                    $taxLabel = $esc($code . ' ' . $class . ' @ ' . $rate) . ($fiscalTax === null ? '<br>' . $money($taxAmt) : '');
                 }
             } elseif ($lineTaxStatus === PS_TAX_STATUS_UNCONFIGURED) {
                 $taxLabel = ''; // customer receipt: no tax wording when no VAT rate is set up
@@ -477,6 +480,10 @@ if ($invoice_number) {
                 ? (float)$receipt_info['taxable_amount'] : $sumTaxable;
             $storedTax = isset($receipt_info['tax_amount']) && is_numeric($receipt_info['tax_amount'])
                 ? (float)$receipt_info['tax_amount'] : $sumTax;
+            if ($fiscalTax !== null) {
+                $storedTaxable = (float)$total_revenue - $fiscalTax['tax'];
+                $storedTax = $fiscalTax['tax'];
+            }
             $modeLabel = trim((string)($receipt_info['tax_pricing_mode'] ?? ''));
             $taxTotalRows = '
                             <tr>

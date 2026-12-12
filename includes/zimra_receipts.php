@@ -725,6 +725,30 @@ function psZimraReceiptForSale(mysqli $conn, string $invoiceNumber, string $bran
 }
 
 /** Header + footer details for a printed fiscal receipt. */
+/**
+ * Tax exactly as signed and sent to ZIMRA, for the VAT line of a printed receipt. 2026-12-12: ZIMRA taxes the sum per
+ * rate while the till taxes each item, so the two can differ by a cent (2.01 / 2.02) and the print must match ZIMRA.
+ * null when the sale has no fiscal receipt: print the till's own tax.
+ * @return array{tax:float, rates:list<string>}|null
+ */
+function psZimraReceiptTax(?array $row): ?array
+{
+    $rc = $row ? json_decode((string)($row['request_json'] ?? ''), true) : null;
+    if (!is_array($rc) || !isset($rc['receiptTaxes']) || !is_array($rc['receiptTaxes'])) {
+        return null;
+    }
+    $tax = 0.0;
+    $rates = [];
+    foreach ($rc['receiptTaxes'] as $t) {
+        $amt = (float)($t['taxAmount'] ?? 0);
+        $tax += $amt;
+        if (abs($amt) >= 0.005) {
+            $rates[rtrim(rtrim(number_format((float)($t['taxPercent'] ?? 0), 2, '.', ''), '0'), '.')] = true;
+        }
+    }
+    return ['tax' => psZimraMoney($tax), 'rates' => array_map('strval', array_keys($rates))];
+}
+
 function psZimraReceiptView(mysqli $conn, array $r): array
 {
     $device = psZimraDeviceGet($conn, (int)$r['device_row_id']) ?? [];
