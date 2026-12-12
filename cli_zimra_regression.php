@@ -309,6 +309,30 @@ $cl5 = psZimraDayClose($conn, $devRow, $SUP, 0);
 ok($cl5['ok'] && $cl5['status'] === 'CLOSED' && psZimraDayActive($conn, $devRow) === null, 'day closed at ZIMRA is recorded locally on Close');
 psZimraQuery($conn, 'UPDATE zimra_devices SET vat_number = NULL, default_hs_code = NULL WHERE id = ?', 'i', [$devRow]);
 
+// 2026-12-12 Amounts must reach ZIMRA with two decimals whatever the host's serialize_precision (cPanel: 100)
+$oldPrec = ini_set('serialize_precision', '100');
+ok(psZimraJson(['a' => 2.01, 'b' => 0.13, 'c' => 15.0]) === '{"a":2.01,"b":0.13,"c":15.0}', 'amounts keep two decimals on a host with serialize_precision 100');
+asUser($TILL, 'Till', $BR, $company);
+$s9 = sell($conn, [['product_id' => $products[0]['product_id'], 'quantity' => '1', 'price' => $products[0]['price']]]);
+$r9 = psZimraReceiptForSale($conn, (string)($s9['invoice_number'] ?? ''), $BR);
+ok($r9 && !preg_match('/\d\.\d{4,}/', $r9['request_json']), 'stored receipt has no long decimals');
+// Receipts saved with long decimals and refused before the fix: the day cannot close, resending them clears it
+psZimraQuery($conn, "UPDATE zimra_receipts SET status = 'REJECTED', zimra_receipt_id = NULL, request_json = ? WHERE id = ?", 'si',
+    [json_encode(json_decode($r9['request_json'], true), JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION), (int)$r9['id']]);
+$FDMS['global']--;
+$FDMS['prev'] = null;
+$FDMS['receipts'] = [];
+asUser($SUP, 'Supervisor', $BR, $company);
+$cl6 = psZimraDayClose($conn, $devRow, $SUP, 0);
+ok(!$cl6['ok'] && strpos($cl6['error'], 'Send rejected receipts again') !== false, 'rejected receipt: close refused with what to do');
+$rs = psZimraResendRejected($conn, $devRow, $SUP);
+ok($rs['ok'] && $rs['sent'] === 1 && $rs['rejected'] === 0, 'rejected receipt sent again and accepted');
+$wire = psZimraOne($conn, "SELECT request_body FROM zimra_api_log WHERE device_row_id = ? AND endpoint LIKE '%/SubmitReceipt' ORDER BY id DESC LIMIT 1", 'i', [$devRow]);
+ok($wire && !preg_match('/\d\.\d{4,}/', $wire['request_body']), 'resent receipt reaches ZIMRA with two decimals');
+$cl7 = psZimraDayClose($conn, $devRow, $SUP, 0);
+ok($cl7['ok'] && $cl7['status'] === 'CLOSED', 'day closes after the resend (' . ($cl7['error'] ?? '') . ')');
+ini_set('serialize_precision', (string)$oldPrec);
+
 // Branch without a device is not affected
 $other = psZimraDeviceForBranch($conn, 'Westlea sports bar');
 ok($other === null, 'other branches have no device → sales there are not fiscalised');

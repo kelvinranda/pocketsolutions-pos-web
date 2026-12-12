@@ -62,6 +62,15 @@ if ($device && $_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($action === 'send') {
             $r = psZimraSubmitPending($conn, (int)$device['id'], $actor);
             $r['ok'] ? $message = $r['sent'] . ' receipt(s) sent to ZIMRA.' : $error = $r['error'];
+        } elseif ($action === 'resend') {
+            $r = psZimraResendRejected($conn, (int)$device['id'], $actor);
+            if (!$r['ok']) {
+                $error = $r['error'];
+            } elseif ($r['rejected'] > 0) {
+                $error = $r['sent'] . ' receipt(s) accepted; ZIMRA still rejects ' . $r['rejected'] . '. The reason is under Receipts needing attention.';
+            } else {
+                $message = $r['sent'] . ' receipt(s) accepted by ZIMRA. You can close the fiscal day now.';
+            }
         } elseif ($action === 'poll') {
             $r = psZimraDayPollClose($conn, (int)$device['id'], $actor);
             $message = 'Fiscal day status: ' . ($r['status'] ?? 'unknown') . '.';
@@ -76,6 +85,7 @@ $active = $device ? psZimraDayActive($conn, (int)$device['id']) : null;
 $hoursLeft = ($device && $active) ? psZimraDayHoursLeft($device, $active) : null;
 $summary = [];
 $problems = [];
+$rejected = $active ? psZimraDayRejectedCount($conn, (int)$active['id']) : 0;
 if ($day) {
     $summary = psZimraQuery($conn,
         'SELECT receipt_type, status, COUNT(*) n, SUM(receipt_total) total FROM zimra_receipts WHERE fiscal_day_row_id = ? GROUP BY receipt_type, status ORDER BY receipt_type, status',
@@ -151,11 +161,14 @@ $form = static function (int $id, string $action, string $label, string $class =
         <?php if (!$active): echo $form((int)$device['id'], 'open', 'Open fiscal day', 'ps-btn-outline'); endif; ?>
         <?php if ($active && in_array($active['status'], ['OPEN', 'CLOSE_FAILED'], true)): echo $form((int)$device['id'], 'close', 'Close fiscal day', 'ps-btn-default', 'Close the fiscal day now? Sales after this start a new fiscal day.'); endif; ?>
         <?php if ($active && $active['status'] === 'CLOSE_PENDING'): echo $form((int)$device['id'], 'poll', 'Check close status'); endif; ?>
+        <?php if ($rejected > 0 && in_array($active['status'], ['OPEN', 'CLOSE_FAILED'], true)): echo $form((int)$device['id'], 'resend', 'Send rejected receipts again'); endif; ?>
         <?php echo $form((int)$device['id'], 'send', 'Send waiting receipts now'); ?>
     </div>
     <?php if ($day && $day['status'] === 'CLOSE_FAILED'): ?>
         <?php if (strpos((string)($day['close_error'] ?? ''), 'closed manually') !== false): ?>
             <div class="ps-alert ps-alert-destructive"><?php echo $h($day['close_error']); ?></div>
+        <?php elseif ($rejected > 0): ?>
+            <div class="ps-alert ps-alert-destructive">ZIMRA did not close the day because it has not accepted <?php echo $rejected; ?> receipt(s). Press Send rejected receipts again, then close the day.</div>
         <?php else: ?>
             <div class="ps-alert ps-alert-destructive">ZIMRA rejected the close (<?php echo $h($day['close_error'] ?? ''); ?>). Try closing again; if it fails again, contact support with this fiscal day number.</div>
         <?php endif; ?>

@@ -519,6 +519,20 @@ function psZimraMoney($amount): float
     return $v == 0.0 ? 0.0 : $v; // never "-0.0" in JSON
 }
 
+/**
+ * JSON for ZIMRA with amounts written as they are ("2.01"). 2026-12-12: hosts with serialize_precision = 100 wrote
+ * 2.00999999999999978…, which FDMS refuses ("do not satisfy decimal(21,2)"), so every receipt was rejected.
+ */
+function psZimraJson($value): string
+{
+    $old = ini_set('serialize_precision', '-1');
+    $json = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+    if ($old !== false) {
+        ini_set('serialize_precision', $old);
+    }
+    return (string)$json;
+}
+
 /** "15.00" / "0.00", or "" for an exempt tax (no percent). */
 function psZimraPercentForSignature($percent): string
 {
@@ -788,7 +802,7 @@ function psZimraQrUrl(string $baseUrl, int $deviceId, string $receiptDate, int $
  */
 function psZimraHttp(mysqli $conn, array $device, string $method, string $path, ?array $body, bool $mtls, string $actor, ?int $timeout = null): array
 {
-    $json = $body === null ? null : json_encode($body, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+    $json = $body === null ? null : psZimraJson($body);
     $started = microtime(true);
 
     // CLI regression hook only (never honoured from the web).

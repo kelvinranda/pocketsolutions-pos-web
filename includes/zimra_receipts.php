@@ -177,6 +177,12 @@ function psZimraDayClose(mysqli $conn, int $deviceRowId, string $actor, int $pol
             psZimraQuery($conn, "UPDATE zimra_fiscal_days SET status = 'CLOSE_FAILED', close_error = ? WHERE id = ?", 'si', [$msg, (int)$local['id']]);
             return ['ok' => false, 'error' => $msg];
         }
+        // ZIMRA counts every receipt number of the day: one it refused leaves a gap and CloseDay fails (MissingReceipts).
+        $refused = psZimraDayRejectedCount($conn, (int)$local['id']);
+        if ($refused > 0) {
+            return ['ok' => false, 'error' => 'ZIMRA has not accepted ' . $refused . ' receipt(s) of fiscal day ' . (int)$local['fiscal_day_no']
+                . ', so the day cannot be closed. Press Send rejected receipts again, then close the day.'];
+        }
     }
 
     mysqli_begin_transaction($conn);
@@ -227,7 +233,7 @@ function psZimraDayClose(mysqli $conn, int $deviceRowId, string $actor, int $pol
         $conn,
         "UPDATE zimra_fiscal_days SET status = 'CLOSE_PENDING', close_requested_at = NOW(), close_requested_by = ?, counters_json = ?, close_error = NULL WHERE id = ?",
         'ssi',
-        [$actor, json_encode($counters), (int)$day['id']]
+        [$actor, psZimraJson($counters), (int)$day['id']]
     );
     mysqli_commit($conn);
 
@@ -379,7 +385,7 @@ function psZimraIssue(mysqli $conn, int $deviceRowId, array $spec, string $actor
             $deviceRowId, (int)$day['id'], $spec['source_type'], $spec['source_ref'], $spec['invoice_number'], $device['branch'],
             $receipt['receiptType'], $receipt['receiptCurrency'], $counter, $globalNo, $receipt['invoiceNo'],
             date('Y-m-d H:i:s', strtotime($date)), number_format($receipt['receiptTotal'], 2, '.', ''), $sig['hash'], $sig['signature'],
-            json_encode($receipt, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION), json_encode($spec['line_map'] ?? []),
+            psZimraJson($receipt), json_encode($spec['line_map'] ?? []),
             $qr, psZimraVerificationCode($sig['signature']), $spec['original_receipt_row_id'] ?? null, $actor,
         ]
     );
@@ -649,6 +655,34 @@ function psZimraSubmitPending(mysqli $conn, int $deviceRowId, string $actor, ?in
         }
     }
     return ['ok' => true, 'sent' => $sent];
+}
+
+/** Receipts of a day that ZIMRA refused outright (it holds no copy of them). */
+function psZimraDayRejectedCount(mysqli $conn, int $dayRowId): int
+{
+    return (int)(psZimraOne($conn, "SELECT COUNT(*) n FROM zimra_receipts WHERE fiscal_day_row_id = ? AND status = 'REJECTED' AND zimra_receipt_id IS NULL",
+        'i', [$dayRowId])['n'] ?? 0);
+}
+
+/**
+ * Send the active day's refused receipts again, unchanged (same numbers, date and signature), once the cause is fixed.
+ * @return array{ok:bool, sent:int, rejected:int, error?:string}
+ */
+function psZimraResendRejected(mysqli $conn, int $deviceRowId, string $actor): array
+{
+    $day = psZimraDayActive($conn, $deviceRowId);
+    if (!$day || !in_array($day['status'], ['OPEN', 'CLOSE_FAILED'], true)) {
+        return ['ok' => false, 'sent' => 0, 'rejected' => 0, 'error' => 'There is no open fiscal day with rejected receipts.'];
+    }
+    $res = psZimraQuery($conn, "UPDATE zimra_receipts SET status = 'PENDING' WHERE fiscal_day_row_id = ? AND status = 'REJECTED' AND zimra_receipt_id IS NULL",
+        'i', [(int)$day['id']]);
+    if (!is_array($res)) {
+        return ['ok' => false, 'sent' => 0, 'rejected' => 0, 'error' => 'The receipts could not be queued again.'];
+    }
+    psZimraAudit($conn, $deviceRowId, 'RECEIPTS_RESEND', $actor, ['fiscal_day_no' => (int)$day['fiscal_day_no']]);
+    $r = psZimraSubmitPending($conn, $deviceRowId, $actor);
+    $r['rejected'] = psZimraDayRejectedCount($conn, (int)$day['id']);
+    return $r;
 }
 
 /** Best-effort send right after a sale / refund commits (short timeout; never throws). */
